@@ -291,8 +291,14 @@ func main() {
 			continue
 		}
 		channels := []channel{{}}
+		var wb []wbMap
+		var wbRef byte
 		if src.cfa != nil {
-			channels = src.cfa.channels()
+			// One channel per CFA color, plus "Y": all pixels of the
+			// white-balanced image.
+			var balanced *grayImage
+			balanced, wbRef, wb = whiteBalance(src.data, src.cfa)
+			channels = append(src.cfa.channels(), channel{name: "Y", data: balanced})
 		}
 		if src.cfa != nil || src.pixelPitch > 0 {
 			extended = true
@@ -355,6 +361,14 @@ func main() {
 		}
 		fmt.Fprintf(out, "%s: %d SFR segments analyzed (%dx oversampling, CFA %s from %s%s)\n",
 			imgPath, len(segments), o.oversample, src.cfa, src.cfaOrigin, pitchInfo)
+		if len(wb) > 0 {
+			parts := make([]string, len(wb))
+			for i, m := range wb {
+				parts[i] = fmt.Sprintf("%c = %.4f * %c %+.1f", m.color, m.gain, m.color, m.offset)
+			}
+			fmt.Fprintf(out, "  White balance for Y (%g/%g percentiles matched to %c): %s\n",
+				wbLowPercentile, wbHighPercentile, wbRef, strings.Join(parts, ", "))
+		}
 		var hdr strings.Builder
 		fmt.Fprintf(&hdr, "  %3s | %9s | %7s", "Seg", "SignedPos", "Angle")
 		for _, metric := range []string{"MTF50", "MTF20"} {

@@ -16,10 +16,12 @@ type pixelFilter func(x, y int) bool
 
 // channel is a subset of the pixels (e.g. one CFA color) whose SFR is
 // computed separately. An unnamed channel with a nil filter stands for the
-// whole image.
+// whole image. If data is set, the SFR is computed from it instead of the
+// analyzed image (e.g. a white-balanced copy).
 type channel struct {
 	name    string
 	include pixelFilter
+	data    *grayImage
 }
 
 type segment struct {
@@ -515,7 +517,11 @@ func analyzeEdgeFalloff(data *grayImage, p analyzeParams, channels []channel) []
 		sfrs := make([]*sfrResult, len(channels))
 		anyValid := false
 		for i, ch := range channels {
-			sfrs[i] = computeISO12233SFR(data, p1, p2, p.roiHalfHeight, p.oversample, ch.include)
+			src := data
+			if ch.data != nil {
+				src = ch.data
+			}
+			sfrs[i] = computeISO12233SFR(src, p1, p2, p.roiHalfHeight, p.oversample, ch.include)
 			anyValid = anyValid || sfrs[i] != nil
 		}
 		if !anyValid {
