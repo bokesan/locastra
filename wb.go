@@ -1,16 +1,14 @@
 package main
 
-import (
-	"math"
-	"sort"
-)
+import "math"
 
 // White balancing of undemosaiced CFA data for the all-pixel ("Y") SFR.
 //
 // Raw values from dcraw -D still contain the black level, so a pure gain
 // would give each color a different black offset. Instead every non-
 // reference color gets an affine map v' = gain*v + offset that matches its
-// low and high histogram percentiles to those of the reference color (G).
+// low and high histogram percentiles (image-wide) to those of the reference
+// color (G).
 
 const (
 	wbLowPercentile  = 5.0
@@ -23,55 +21,40 @@ type wbMap struct {
 	gain, offset float64
 }
 
-// valuePercentiles returns the given percentiles (numpy "linear" method)
-// of vals. Integer data in [0, 65535] is handled with a histogram.
-func valuePercentiles(vals []float32, qs ...float64) []float64 {
-	res := make([]float64, len(qs))
-	n := len(vals)
-	if n == 0 {
-		for i := range res {
-			res[i] = math.NaN()
-		}
-		return res
+// histogram counts raw values, clamped and rounded to [0, 65535].
+type histogram struct {
+	counts [65536]int
+	n      int
+}
+
+func (h *histogram) add(v float32) {
+	i := int(math.Round(float64(v)))
+	h.counts[min(max(i, 0), 65535)]++
+	h.n++
+}
+
+// percentile returns the q-th percentile (numpy "linear" method).
+func (h *histogram) percentile(q float64) float64 {
+	if h.n == 0 {
+		return math.NaN()
 	}
-	integral := true
-	for _, v := range vals {
-		if v < 0 || v > 65535 || v != float32(math.Trunc(float64(v))) {
-			integral = false
-			break
-		}
-	}
-	var at func(k int) float64 // k-th smallest value
-	if integral {
-		var hist [65536]int
-		for _, v := range vals {
-			hist[int(v)]++
-		}
-		at = func(k int) float64 {
-			for v, c := range hist {
-				if k < c {
-					return float64(v)
-				}
-				k -= c
+	at := func(k int) float64 { // k-th smallest value
+		for v, c := range h.counts {
+			if k < c {
+				return float64(v)
 			}
-			return 65535
+			k -= c
 		}
-	} else {
-		s := append([]float32(nil), vals...)
-		sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
-		at = func(k int) float64 { return float64(s[k]) }
+		return 65535
 	}
-	for i, q := range qs {
-		vi := float64(n-1) * q / 100
-		lo := math.Floor(vi)
-		a := at(int(lo))
-		b := a
-		if int(lo)+1 < n {
-			b = at(int(lo) + 1)
-		}
-		res[i] = a + (b-a)*(vi-lo)
+	vi := float64(h.n-1) * q / 100
+	lo := math.Floor(vi)
+	a := at(int(lo))
+	b := a
+	if int(lo)+1 < h.n {
+		b = at(int(lo) + 1)
 	}
-	return res
+	return a + (b-a)*(vi-lo)
 }
 
 // whiteBalance returns a copy of data in which every CFA color except the
@@ -79,11 +62,16 @@ func valuePercentiles(vals []float32, qs ...float64) []float64 {
 // histogram percentiles match the reference color's, plus the reference
 // color and the maps used.
 func whiteBalance(data *grayImage, cfa *cfaPattern) (*grayImage, byte, []wbMap) {
-	byColor := map[byte][]float32{}
+	hists := map[byte]*histogram{}
 	for y := 0; y < data.h; y++ {
 		for x := 0; x < data.w; x++ {
 			c := cfa.colorAt(x, y)
-			byColor[c] = append(byColor[c], data.pix[y*data.w+x])
+			h := hists[c]
+			if h == nil {
+				h = &histogram{}
+				hists[c] = h
+			}
+			h.add(data.pix[y*data.w+x])
 		}
 	}
 	chans := cfa.channels()
@@ -93,7 +81,7 @@ func whiteBalance(data *grayImage, cfa *cfaPattern) (*grayImage, byte, []wbMap) 
 			ref = 'G'
 		}
 	}
-	refP := valuePercentiles(byColor[ref], wbLowPercentile, wbHighPercentile)
+	refLo, refHi := hists[ref].percentile(wbLowPercentile), hists[ref].percentile(wbHighPercentile)
 
 	var maps []wbMap
 	lut := map[byte]wbMap{}
@@ -102,11 +90,11 @@ func whiteBalance(data *grayImage, cfa *cfaPattern) (*grayImage, byte, []wbMap) 
 		if c == ref {
 			continue
 		}
-		p := valuePercentiles(byColor[c], wbLowPercentile, wbHighPercentile)
+		lo, hi := hists[c].percentile(wbLowPercentile), hists[c].percentile(wbHighPercentile)
 		m := wbMap{color: c, gain: 1}
-		if p[1] > p[0] {
-			m.gain = (refP[1] - refP[0]) / (p[1] - p[0])
-			m.offset = refP[0] - m.gain*p[0]
+		if hi > lo {
+			m.gain = (refHi - refLo) / (hi - lo)
+			m.offset = refLo - m.gain*lo
 		}
 		maps = append(maps, m)
 		lut[c] = m

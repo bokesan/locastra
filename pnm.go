@@ -217,6 +217,32 @@ func loadPNM(r *bufio.Reader) (*grayImage, error) {
 		outMax = 65535 // Pillow mode "I"
 	}
 
+	// Fast path for the common case (and dcraw -4 -D output): binary 8- or
+	// 16-bit grayscale stored without rescaling.
+	if !plain && bands == 1 && maxval == outMax {
+		bpc := 1
+		if maxval >= 256 {
+			bpc = 2
+		}
+		row := make([]byte, w*bpc)
+		for y := 0; y < ht; y++ {
+			if _, err := io.ReadFull(r, row); err != nil {
+				return nil, errTruncated
+			}
+			dst := g.pix[y*w : (y+1)*w]
+			if bpc == 2 {
+				for x := range dst {
+					dst[x] = float32(binary.BigEndian.Uint16(row[2*x:]))
+				}
+			} else {
+				for x := range dst {
+					dst[x] = float32(row[x])
+				}
+			}
+		}
+		return g, nil
+	}
+
 	// Raw channel samples, already scaled the way Pillow does.
 	samples := make([]int, n*bands)
 	if plain {

@@ -1,8 +1,9 @@
 package main
 
-// Image metadata (camera, lens, exposure settings) for the report header.
-// Read with exiftool when available; raw files fall back to the subset that
-// "dcraw -i -v" reports (no lens).
+// Image metadata (camera, lens, exposure settings) for the report header
+// and for grouping images into reports. Read with exiftool when available;
+// raw files fall back to the subset that "dcraw -i -v" reports (no lens,
+// no orientation).
 
 import (
 	"bytes"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -21,62 +23,89 @@ type imageMeta struct {
 	exposure    string // e.g. "1/50 s"
 	iso         string
 	date        string
+
+	focalMM     float64 // 0 if unknown
+	fNumber     float64 // 0 if unknown
+	orientation int     // EXIF orientation 1-8; 0 if unknown
 }
 
-func (m imageMeta) empty() bool { return m == imageMeta{} }
+// portrait reports whether the EXIF orientation rotates the image by 90°.
+func (m imageMeta) portrait() bool { return m.orientation >= 5 && m.orientation <= 8 }
 
-// readMetadata returns whatever metadata can be found for the image.
-func readMetadata(path string) imageMeta {
-	if m, ok := exiftoolMetadata(path); ok {
-		return m
+// leadingFloat parses the number at the start of s ("60.0 mm", "f/8.0").
+func leadingFloat(s string) float64 {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "f/")
+	end := 0
+	for end < len(s) && (s[end] == '.' || (s[end] >= '0' && s[end] <= '9')) {
+		end++
 	}
-	if isRawFile(path) {
-		if md, err := dcrawIdentify(path); err == nil {
-			return md.meta
+	v, _ := strconv.ParseFloat(s[:end], 64)
+	return v
+}
+
+// readMetadata returns the metadata of each path (same order). All files
+// are read with a single exiftool run; if exiftool is unavailable, raw
+// files fall back to dcraw.
+func readMetadata(paths []string) []imageMeta {
+	metas := make([]imageMeta, len(paths))
+	found := exiftoolMetadata(paths)
+	for i, p := range paths {
+		if m, ok := found[p]; ok {
+			metas[i] = m
+		} else if isRawFile(p) {
+			if md, err := dcrawIdentify(p); err == nil {
+				metas[i] = md.meta
+			}
 		}
 	}
-	return imageMeta{}
+	return metas
 }
 
-func exiftoolMetadata(path string) (imageMeta, bool) {
-	out, err := exec.Command("exiftool", "-json", "-Make", "-Model", "-LensID", "-LensModel", "-Lens",
-		"-FocalLength", "-FNumber", "-ExposureTime", "-ISO", "-DateTimeOriginal", "--", path).Output()
-	if err != nil {
-		return imageMeta{}, false
-	}
+// exiftoolMetadata returns the metadata found by exiftool, keyed by path.
+func exiftoolMetadata(paths []string) map[string]imageMeta {
+	res := map[string]imageMeta{}
+	args := append([]string{"-json", "-Make", "-Model", "-LensID", "-LensModel", "-Lens",
+		"-FocalLength", "-FNumber", "-ExposureTime", "-ISO", "-DateTimeOriginal", "-Orientation#", "--"}, paths...)
+	// exiftool exits non-zero if any file fails; the JSON of the others
+	// is still valid.
+	out, _ := exec.Command("exiftool", args...).Output()
 	var recs []map[string]any
 	dec := json.NewDecoder(bytes.NewReader(out))
 	dec.UseNumber() // keep "8.0" rather than 8
-	if err := dec.Decode(&recs); err != nil || len(recs) == 0 {
-		return imageMeta{}, false
+	if err := dec.Decode(&recs); err != nil {
+		return res
 	}
-	r := recs[0]
-	get := func(k string) string {
-		v, ok := r[k]
-		if !ok || v == nil {
-			return ""
+	for _, r := range recs {
+		get := func(k string) string {
+			v, ok := r[k]
+			if !ok || v == nil {
+				return ""
+			}
+			return strings.TrimSpace(fmt.Sprint(v))
 		}
-		return strings.TrimSpace(fmt.Sprint(v))
-	}
-
-	var m imageMeta
-	m.camera = cameraName(get("Make"), get("Model"))
-	for _, k := range []string{"LensID", "LensModel", "Lens"} {
-		if v := get(k); v != "" && !strings.HasPrefix(v, "Unknown") {
-			m.lens = v
-			break
+		var m imageMeta
+		m.camera = cameraName(get("Make"), get("Model"))
+		for _, k := range []string{"LensID", "LensModel", "Lens"} {
+			if v := get(k); v != "" && !strings.HasPrefix(v, "Unknown") {
+				m.lens = v
+				break
+			}
 		}
+		m.focalLength = get("FocalLength")
+		m.focalMM = leadingFloat(m.focalLength)
+		if v := get("FNumber"); v != "" {
+			m.aperture = "f/" + v
+			m.fNumber = leadingFloat(v)
+		}
+		if v := get("ExposureTime"); v != "" {
+			m.exposure = v + " s"
+		}
+		m.iso = get("ISO")
+		m.date = get("DateTimeOriginal")
+		m.orientation, _ = strconv.Atoi(get("Orientation"))
+		res[get("SourceFile")] = m
 	}
-	m.focalLength = get("FocalLength")
-	if v := get("FNumber"); v != "" {
-		m.aperture = "f/" + v
-	}
-	if v := get("ExposureTime"); v != "" {
-		m.exposure = v + " s"
-	}
-	m.iso = get("ISO")
-	m.date = get("DateTimeOriginal")
-	return m, true
+	return res
 }
 
 // cameraName joins make and model, avoiding repetitions such as
@@ -91,15 +120,8 @@ func cameraName(make, model string) string {
 	return strings.TrimSpace(make + " " + model)
 }
 
-// printMeta writes the metadata header lines (only fields that are known).
-func printMeta(w io.Writer, m imageMeta) {
-	line := func(label, val string) {
-		if val != "" {
-			fmt.Fprintf(w, "  %-9s %s\n", label+":", val)
-		}
-	}
-	line("Camera", m.camera)
-	line("Lens", m.lens)
+// settingsLine summarizes focal length, aperture, exposure time and ISO.
+func (m imageMeta) settingsLine() string {
 	var settings []string
 	for _, s := range []string{m.focalLength, m.aperture, m.exposure} {
 		if s != "" {
@@ -109,6 +131,18 @@ func printMeta(w io.Writer, m imageMeta) {
 	if m.iso != "" {
 		settings = append(settings, "ISO "+m.iso)
 	}
-	line("Settings", strings.Join(settings, ", "))
+	return strings.Join(settings, ", ")
+}
+
+// printMeta writes the metadata header lines (only fields that are known).
+func printMeta(w io.Writer, m imageMeta) {
+	line := func(label, val string) {
+		if val != "" {
+			fmt.Fprintf(w, "  %-9s %s\n", label+":", val)
+		}
+	}
+	line("Camera", m.camera)
+	line("Lens", m.lens)
+	line("Settings", m.settingsLine())
 	line("Date", m.date)
 }
