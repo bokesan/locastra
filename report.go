@@ -11,7 +11,6 @@ import (
 	"html/template"
 	"image/color"
 	"math"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -608,11 +607,12 @@ func wbDescription(r *imageResult) string {
 		wbLowPercentile, wbHighPercentile, r.wbRef, strings.Join(parts, ", "))
 }
 
-// writeReport writes the HTML report of one group into dir and returns the
-// file path.
-func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (string, error) {
+// writeReport writes the HTML report of one group into dir. It returns the
+// file path, the path of the backup of a previous report ("" if none) and
+// whether an existing report was left unchanged.
+func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (path, backup string, unchanged bool, err error) {
 	if len(g.images) == 0 {
-		return "", errors.New("empty report group")
+		return "", "", false, errors.New("empty report group")
 	}
 	first := g.images[0]
 	ax := newXAxis(o, first)
@@ -672,7 +672,7 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 
 		svg, err := mtfGraph(r, ax, yMax)
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", r.path, err)
+			return "", "", false, fmt.Errorf("%s: %w", r.path, err)
 		}
 		d.Graphs = append(d.Graphs, reportGraph{
 			FNumber:  row.FNumber,
@@ -686,7 +686,7 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 	for c := range first.channels {
 		svg, err := focusShiftGraph(g, c, ax, yMax)
 		if err != nil {
-			return "", err
+			return "", "", false, err
 		}
 		d.FocusGraphs = append(d.FocusGraphs, svg)
 	}
@@ -705,8 +705,9 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 
 	var buf bytes.Buffer
 	if err := reportTemplate.Execute(&buf, d); err != nil {
-		return "", err
+		return "", "", false, err
 	}
-	path := filepath.Join(dir, reportFileName(g))
-	return path, os.WriteFile(path, buf.Bytes(), 0o644)
+	path = filepath.Join(dir, reportFileName(g))
+	backup, unchanged, err = writeFileWithBackup(path, buf.Bytes())
+	return path, backup, unchanged, err
 }

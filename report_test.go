@@ -168,3 +168,48 @@ func TestFindPeak(t *testing.T) {
 		t.Error("empty input: ok = true")
 	}
 }
+
+func TestWriteFileWithBackup(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "out.html")
+	read := func(p string) string {
+		t.Helper()
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	check := func(data, wantBackup string, wantUnchanged bool) {
+		t.Helper()
+		backup, unchanged, err := writeFileWithBackup(path, []byte(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if backup != wantBackup || unchanged != wantUnchanged {
+			t.Errorf("backup, unchanged = %q, %v, want %q, %v", backup, unchanged, wantBackup, wantUnchanged)
+		}
+		if got := read(path); got != data {
+			t.Errorf("content = %q, want %q", got, data)
+		}
+	}
+
+	check("one", "", false) // new file: no backup
+	check("two", path+"~", false)
+	if got := read(path + "~"); got != "one" {
+		t.Errorf("backup content = %q, want %q", got, "one")
+	}
+	check("two", "", true) // unchanged: nothing written, backup kept
+	if got := read(path + "~"); got != "one" {
+		t.Errorf("backup after unchanged write = %q, want %q", got, "one")
+	}
+	check("three", path+"~", false) // older backup replaced
+	if got := read(path + "~"); got != "two" {
+		t.Errorf("backup content = %q, want %q", got, "two")
+	}
+	// No temporary files are left behind.
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 2 {
+		t.Errorf("directory has %d entries, want 2", len(entries))
+	}
+}

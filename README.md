@@ -66,6 +66,11 @@ is written per group. Each report contains:
 Each combination of camera, lens, focal length and f-number may occur
 only once among the input images. Otherwise no report is generated.
 
+Existing report and CSV files are not lost: before an output file is
+replaced, the previous version is renamed to the same name with `~`
+appended (replacing an older backup). If the output did not change, the
+file is left as it is.
+
 ### Options
 
 | Option | Description |

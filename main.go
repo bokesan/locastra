@@ -418,6 +418,14 @@ func csvRows(r *imageResult) [][]string {
 	return rows
 }
 
+// backupNote mentions a backup of a previous output file, if one was made.
+func backupNote(backup string) string {
+	if backup == "" {
+		return ""
+	}
+	return "; previous version kept as " + backup
+}
+
 func fatal(problems []string) {
 	for _, p := range problems {
 		fmt.Fprintf(os.Stderr, "locastra: error: %s\n", p)
@@ -578,11 +586,16 @@ func main() {
 			}
 			sb.WriteString("\r\n")
 		}
-		if err := os.WriteFile(o.csvPath, []byte(sb.String()), 0o644); err != nil {
+		backup, unchanged, err := writeFileWithBackup(o.csvPath, []byte(sb.String()))
+		if err != nil {
 			out.Flush()
 			fatal([]string{fmt.Sprintf("writing %s: %v", o.csvPath, err)})
 		}
-		fmt.Fprintf(out, "Saved falloff data to %s\n", o.csvPath)
+		if unchanged {
+			fmt.Fprintf(out, "Falloff data %s is unchanged\n", o.csvPath)
+		} else {
+			fmt.Fprintf(out, "Saved falloff data to %s%s\n", o.csvPath, backupNote(backup))
+		}
 	}
 
 	if o.reportDir != "" {
@@ -608,13 +621,17 @@ func main() {
 		}
 		for _, g := range groupResults(ok) {
 			ropts := reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm"}
-			path, err := writeReport(o.reportDir, g, params, ropts)
+			path, backup, unchanged, err := writeReport(o.reportDir, g, params, ropts)
 			if err != nil {
 				out.Flush()
 				fatal([]string{fmt.Sprintf("writing report: %v", err)})
 			}
-			fmt.Fprintf(out, "Wrote report %s (%d %s)\n", path, len(g.images),
-				map[bool]string{true: "image", false: "images"}[len(g.images) == 1])
+			images := map[bool]string{true: "image", false: "images"}[len(g.images) == 1]
+			if unchanged {
+				fmt.Fprintf(out, "Report %s (%d %s) is unchanged\n", path, len(g.images), images)
+			} else {
+				fmt.Fprintf(out, "Wrote report %s (%d %s)%s\n", path, len(g.images), images, backupNote(backup))
+			}
 		}
 	}
 }
