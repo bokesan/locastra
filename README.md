@@ -56,7 +56,7 @@ locastra --cameras cameras.json --report reports/ *.NEF
 The images are grouped by camera, lens and focal length, and one report
 is written per group. Each report contains:
 
-- a summary table with the mean MTF50 per channel for each f-number,
+- a summary table with the peak MTF50 per channel for each f-number,
 - one graph per f-number showing the MTF50 of the R, G, B and Y channels
   across the image,
 - one focus-shift graph per channel, showing the MTF50 of all f-numbers.

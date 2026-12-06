@@ -13,6 +13,7 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -502,7 +503,7 @@ func reportFileName(g *reportGroup) string {
 type reportRow struct {
 	FNumber, File, Exposure, ISO, Date string
 	Segments                           int
-	Means                              []string // mean MTF50 per channel (c/p)
+	Peaks                              []string // peak MTF50 per channel (c/p)
 	YLpmm                              string
 }
 
@@ -563,18 +564,20 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
 <table>
 <thead><tr>
   <th>Aperture</th><th>File</th><th>Exposure</th><th class="num">ISO</th><th class="num">Segments</th>
-  {{range .Channels}}<th class="num">MTF50 {{.}}</th>{{end}}
-  {{if .HasLpmm}}<th class="num">Y lp/mm</th>{{end}}
+  {{range .Channels}}<th class="num">Peak MTF50 {{.}}</th>{{end}}
+  {{if .HasLpmm}}<th class="num">Peak Y lp/mm</th>{{end}}
 </tr></thead>
 <tbody>
 {{range .Rows}}<tr>
   <td>{{.FNumber}}</td><td>{{.File}}</td><td>{{.Exposure}}</td><td class="num">{{.ISO}}</td><td class="num">{{.Segments}}</td>
-  {{range .Means}}<td class="num">{{.}}</td>{{end}}
+  {{range .Peaks}}<td class="num">{{.}}</td>{{end}}
   {{if $.HasLpmm}}<td class="num">{{.YLpmm}}</td>{{end}}
 </tr>
 {{end}}</tbody>
 </table>
-<p>MTF50 values are means over all edge segments, in cycles/pixel.</p>
+<p>Peak MTF50: the highest MTF50 along the edge, in cycles/pixel. To
+suppress single outliers, it is taken from the running median of 3
+neighboring segments.</p>
 
 <h2>MTF50 across the image</h2>
 {{range .Graphs}}<figure>
@@ -604,19 +607,38 @@ value of a ±250 px moving average.</p>
 </html>
 `))
 
-func meanMTF50(r *imageResult, c int) (float64, int) {
-	var sum float64
-	n := 0
-	for _, s := range r.segments {
-		if res := s.sfr[c]; res != nil {
-			sum += res.mtf50
-			n++
-		}
+// peakMTF50 returns a robust maximum of the MTF50 of channel c along the
+// edge, and the number of segments with a value for the channel.
+func peakMTF50(r *imageResult, c int) (float64, int) {
+	pts := mtfPoints(r, c, xAxis{})
+	ys := make([]float64, len(pts))
+	for i, p := range pts {
+		ys[i] = p.Y
 	}
-	if n == 0 {
-		return math.NaN(), 0
+	return robustMax(ys), len(ys)
+}
+
+// robustMax returns the highest value of the 3-point running median of the
+// (position-ordered) values, or NaN if there are none. Neighboring
+// segments overlap, so a genuine peak spans several consecutive values,
+// while a single outlier is removed by the median.
+func robustMax(v []float64) float64 {
+	switch len(v) {
+	case 0:
+		return math.NaN()
+	case 1, 2:
+		return slices.Max(v)
 	}
-	return sum / float64(n), n
+	n := len(v)
+	// At the ends only two values are available; the lower one is used,
+	// so that a single high end value does not count.
+	best := math.Max(math.Min(v[0], v[1]), math.Min(v[n-1], v[n-2]))
+	for i := 1; i < n-1; i++ {
+		a, b, c := v[i-1], v[i], v[i+1]
+		median := math.Max(math.Min(a, b), math.Min(math.Max(a, b), c))
+		best = math.Max(best, median)
+	}
+	return best
 }
 
 func wbDescription(r *imageResult) string {
@@ -683,13 +705,13 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 			Segments: len(r.segments),
 		}
 		for c := range r.channels {
-			if mean, n := meanMTF50(r, c); n > 0 {
-				row.Means = append(row.Means, fmt.Sprintf("%.4f", mean))
+			if peak, n := peakMTF50(r, c); n > 0 {
+				row.Peaks = append(row.Peaks, fmt.Sprintf("%.4f", peak))
 				if r.channels[c].name == "Y" && r.src.pixelPitch > 0 {
-					row.YLpmm = fmt.Sprintf("%.1f", mean*1000/r.src.pixelPitch)
+					row.YLpmm = fmt.Sprintf("%.1f", peak*1000/r.src.pixelPitch)
 				}
 			} else {
-				row.Means = append(row.Means, "–")
+				row.Peaks = append(row.Peaks, "–")
 			}
 		}
 		d.Rows = append(d.Rows, row)

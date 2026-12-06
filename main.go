@@ -386,17 +386,17 @@ func printResult(out *bufio.Writer, r *imageResult, o options) {
 		}
 		fmt.Fprintln(out)
 	}
-	// Per-channel summary over all segments.
-	fmt.Fprintln(out, "  Mean MTF50 per channel (c/p"+map[bool]string{true: ", lp/mm", false: ""}[src.pixelPitch > 0]+"):")
+	// Per-channel summary: robust maximum along the edge.
+	fmt.Fprintln(out, "  Peak MTF50 per channel (c/p"+map[bool]string{true: ", lp/mm", false: ""}[src.pixelPitch > 0]+"):")
 	for c, ch := range r.channels {
-		mean, n := meanMTF50(r, c)
+		peak, n := peakMTF50(r, c)
 		switch {
 		case n == 0:
 			fmt.Fprintf(out, "    %s: -\n", ch.name)
 		case src.pixelPitch > 0:
-			fmt.Fprintf(out, "    %s: %.4f c/p, %.1f lp/mm (%d segments)\n", ch.name, mean, mean*1000/src.pixelPitch, n)
+			fmt.Fprintf(out, "    %s: %.4f c/p, %.1f lp/mm (%d segments)\n", ch.name, peak, peak*1000/src.pixelPitch, n)
 		default:
-			fmt.Fprintf(out, "    %s: %.4f c/p (%d segments)\n", ch.name, mean, n)
+			fmt.Fprintf(out, "    %s: %.4f c/p (%d segments)\n", ch.name, peak, n)
 		}
 	}
 }

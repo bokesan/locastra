@@ -250,3 +250,25 @@ func TestFullStops(t *testing.T) {
 		t.Errorf("selectFullStops = %s, want %s", g, want)
 	}
 }
+
+func TestRobustMax(t *testing.T) {
+	tests := []struct {
+		v    []float64
+		want float64
+	}{
+		{[]float64{0.417, 0.394, 0.417, 0.448, 0.417, 0.415}, 0.417}, // isolated spike removed
+		{[]float64{0.195, 0.228, 0.251, 0.258, 0.257, 0.250}, 0.257}, // narrow genuine peak kept
+		{[]float64{0.1, 0.2, 0.3, 0.4}, 0.3},                         // rising: end value alone not trusted
+		{[]float64{0.5, 0.4, 0.1}, 0.4},
+		{[]float64{0.2, 0.3}, 0.3},
+		{[]float64{0.25}, 0.25},
+	}
+	for _, tc := range tests {
+		if got := robustMax(tc.v); got != tc.want {
+			t.Errorf("robustMax(%v) = %g, want %g", tc.v, got, tc.want)
+		}
+	}
+	if got := robustMax(nil); !math.IsNaN(got) {
+		t.Errorf("robustMax(nil) = %g, want NaN", got)
+	}
+}
