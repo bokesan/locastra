@@ -22,6 +22,7 @@ import (
 	"gonum.org/v1/plot/plotter"
 	"gonum.org/v1/plot/vg"
 	"gonum.org/v1/plot/vg/draw"
+	"gonum.org/v1/plot/vg/vgsvg"
 )
 
 // imageResult is the analysis of one input image.
@@ -181,17 +182,117 @@ func mtfGraph(r *imageResult, yMax float64) (template.HTML, error) {
 		p.Legend.Add(ch.name, line, points)
 	}
 
-	wt, err := p.WriterTo(18*vg.Centimeter, 10*vg.Centimeter, "svg")
-	if err != nil {
-		return "", err
+	return renderSVG(p, nil)
+}
+
+// renderSVG renders the plot as inline SVG. If legend is given, it is
+// drawn in a strip to the right of the plot instead of inside it.
+func renderSVG(p *plot.Plot, legend *plot.Legend) (template.HTML, error) {
+	const w, h = 18 * vg.Centimeter, 10 * vg.Centimeter
+	c := vgsvg.New(w, h)
+	dc := draw.New(c)
+	if legend == nil {
+		p.Draw(dc)
+	} else {
+		lw := legend.Rectangle(dc).Size().X + vg.Points(12)
+		p.Draw(draw.Crop(dc, 0, -lw, 0, 0))
+		legend.Draw(draw.Crop(dc, w-lw, 0, 0, 0))
 	}
 	var buf bytes.Buffer
-	if _, err := wt.WriteTo(&buf); err != nil {
+	if _, err := c.WriteTo(&buf); err != nil {
 		return "", err
 	}
 	svg := svgPreamble.ReplaceAllString(buf.String(), "$1")
 	svg = strings.ReplaceAll(svg, "font-family:Liberation Sans", "font-family:'Liberation Sans',Helvetica,Arial,sans-serif")
 	return template.HTML(svg), nil
+}
+
+// mtfPoints returns the (X position, MTF50) points of channel c.
+func mtfPoints(r *imageResult, c int) plotter.XYs {
+	var pts plotter.XYs
+	for _, s := range r.segments {
+		if res := s.sfr[c]; res != nil {
+			pts = append(pts, plotter.XY{X: s.midpoint[0], Y: res.mtf50})
+		}
+	}
+	return pts
+}
+
+// peakPosition returns the X position of the MTF50 maximum of channel c,
+// after smoothing over 5 neighboring segments; ok is false without data.
+func peakPosition(r *imageResult, c int) (x float64, ok bool) {
+	pts := mtfPoints(r, c)
+	if len(pts) == 0 {
+		return 0, false
+	}
+	const half = 2
+	best := math.Inf(-1)
+	for i := range pts {
+		lo, hi := max(0, i-half), min(len(pts)-1, i+half)
+		sum := 0.0
+		for j := lo; j <= hi; j++ {
+			sum += pts[j].Y
+		}
+		if avg := sum / float64(hi-lo+1); avg > best {
+			best, x = avg, pts[i].X
+		}
+	}
+	return x, true
+}
+
+// apertureColor interpolates a viridis-like palette: t=0 (widest aperture)
+// is dark purple, t=1 (smallest aperture) yellow-green. The lightest end of
+// viridis is skipped because it is hard to see on white.
+func apertureColor(t float64) color.Color {
+	stops := [][3]float64{{68, 1, 84}, {59, 82, 139}, {33, 145, 140}, {94, 201, 98}, {253, 231, 37}}
+	t = math.Min(math.Max(t, 0), 1) * 0.85 * float64(len(stops)-1)
+	i := min(int(t), len(stops)-2)
+	f := t - float64(i)
+	var c [3]uint8
+	for k := range c {
+		c[k] = uint8(math.Round(stops[i][k] + (stops[i+1][k]-stops[i][k])*f))
+	}
+	return color.RGBA{R: c[0], G: c[1], B: c[2], A: 0xff}
+}
+
+// focusShiftGraph plots the MTF50 of one channel for every aperture of the
+// group. With a tilted target, a focus shift moves the peak along X.
+func focusShiftGraph(g *reportGroup, c int, yMax float64) (template.HTML, error) {
+	name := g.images[0].channels[c].name
+	p := plot.New()
+	p.Title.Text = "Focus shift — channel " + name
+	p.Title.TextStyle.Font.Size = vg.Points(14)
+	p.X.Label.Text = "X position (px)"
+	p.Y.Label.Text = "MTF50 (cycles/pixel)"
+	p.X.Min, p.X.Max = 0, float64(g.images[0].src.data.w)
+	p.Y.Min, p.Y.Max = 0, yMax
+	p.Add(plotter.NewGrid())
+
+	legend := plot.NewLegend()
+	legend.Top = true
+	legend.Left = true
+	legend.ThumbnailWidth = vg.Points(18)
+	legend.Padding = vg.Points(2.5)
+	n := len(g.images)
+	for i, r := range g.images {
+		pts := mtfPoints(r, c)
+		if len(pts) == 0 {
+			continue
+		}
+		line, err := plotter.NewLine(pts)
+		if err != nil {
+			return "", err
+		}
+		t := 0.0
+		if n > 1 {
+			t = float64(i) / float64(n-1)
+		}
+		line.Color = apertureColor(t)
+		line.Width = vg.Points(1.3)
+		p.Add(line)
+		legend.Add(fmt.Sprintf("f/%g", r.meta.fNumber), line)
+	}
+	return renderSVG(p, &legend)
 }
 
 func init() {
@@ -219,12 +320,19 @@ type reportGraph struct {
 	SVG                         template.HTML
 }
 
+type peakRow struct {
+	FNumber string
+	Peaks   []string // X position of the MTF50 peak per channel
+}
+
 type reportData struct {
 	Title, Camera, Lens, Focal, Pitch, CFA, Params string
 	Channels                                       []string
 	HasLpmm                                        bool
 	Rows                                           []reportRow
 	Graphs                                         []reportGraph
+	FocusGraphs                                    []template.HTML
+	Peaks                                          []peakRow
 }
 
 var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
@@ -282,6 +390,23 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
 <figcaption>{{.FNumber}} — {{.File}} ({{.Settings}}){{if .WB}}. {{.WB}}{{end}}</figcaption>
 </figure>
 {{end}}
+
+<h2>Focus shift</h2>
+<p>MTF50 of each channel for all apertures. The test target is tilted
+(usually the left end of the edge is closest to the camera), so a focus
+shift when stopping down moves the peak along the X axis.</p>
+{{range .FocusGraphs}}<figure>
+{{.}}
+</figure>
+{{end}}
+<table>
+<thead><tr><th>Aperture</th>{{range .Channels}}<th class="num">Peak X {{.}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .Peaks}}<tr><td>{{.FNumber}}</td>{{range .Peaks}}<td class="num">{{.}}</td>{{end}}</tr>
+{{end}}</tbody>
+</table>
+<p>Peak X: position of the highest MTF50 after averaging over 5 neighboring
+segments, in pixels.</p>
 </body>
 </html>
 `))
@@ -385,6 +510,25 @@ func writeReport(dir string, g *reportGroup, p analyzeParams) (string, error) {
 			WB:       wbDescription(r),
 			SVG:      svg,
 		})
+	}
+
+	for c := range first.channels {
+		svg, err := focusShiftGraph(g, c, yMax)
+		if err != nil {
+			return "", err
+		}
+		d.FocusGraphs = append(d.FocusGraphs, svg)
+	}
+	for _, r := range g.images {
+		row := peakRow{FNumber: fmt.Sprintf("f/%g", r.meta.fNumber)}
+		for c := range r.channels {
+			if x, ok := peakPosition(r, c); ok {
+				row.Peaks = append(row.Peaks, fmt.Sprintf("%.0f", x))
+			} else {
+				row.Peaks = append(row.Peaks, "–")
+			}
+		}
+		d.Peaks = append(d.Peaks, row)
 	}
 
 	var buf bytes.Buffer
