@@ -1,0 +1,26 @@
+[
+    {
+	"make" : "NIKON",
+	"models" : ["D70", "D70S"],
+	"cfaPattern" : "BG/GR",
+	"pixelPitch" : 7.8
+    },
+    {
+	"make"       : "NIKON",
+	"models"     : ["D850", "Z 7", "Z 7_2", "Z 8", "Z 9"],
+	"pixelPitch" : 4.34,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "HASSELBLAD",
+	"models" : ["X2D 100C", "CFV 100C", "CFV 100C/907X", "CFV 100C/Electronic Shutter"],
+	"pixelPitch" : 3.76,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "FUJIFILM",
+	"models" : ["X-PRO3", "X-T3"],
+	"pixelPitch" : 3.74,
+	"cfaPattern" : "GRBGBR/BGGRGG/RGGBGG/GBRGRB/RGGBGG/BGGRGG"
+    }
+]

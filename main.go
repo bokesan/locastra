@@ -21,11 +21,14 @@ type options struct {
 	trim       float64
 	maxAngle   float64
 	csvPath    string
+	cfa        string
+	pitch      float64
+	cameras    string
 }
 
 const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
                 [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
-                [--csv CSV]
+                [--csv CSV] [--cfa CFA] [--pitch PITCH] [--cameras CAMERAS]
                 images [images ...]
 `
 
@@ -47,6 +50,16 @@ options:
   --max-angle MAX_ANGLE
                         Max angle in degrees (default: 25.0)
   --csv CSV             Optional CSV output path for plotting MTF falloff
+  --cfa CFA             CFA pattern, e.g. RG/GB; analyze each color channel
+                        separately (default for raw files: from the camera
+                        config or dcraw)
+  --pitch PITCH         Pixel pitch in micrometers, adds lp/mm to the CSV
+                        (default for raw files: from the camera config)
+  --cameras CAMERAS     Camera configuration file (default: cameras.json, if
+                        present)
+
+Raw files (.nef, .cr2, .arw, .raf, .dng, ...) are decoded with
+"dcraw -c -4 -D -t 0" and analyzed per CFA color channel.
 `
 
 func argError(msg string) {
@@ -59,7 +72,8 @@ func argError(msg string) {
 // anywhere, as "--opt value" or "--opt=value", and may be abbreviated.
 func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 100, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25}
-	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv", "--help"}
+	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
+		"--cfa", "--pitch", "--cameras", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -139,6 +153,12 @@ func parseArgs(args []string) options {
 			o.maxAngle = parseFloat(name, val)
 		case "--csv":
 			o.csvPath = val
+		case "--cfa":
+			o.cfa = val
+		case "--pitch":
+			o.pitch = parseFloat(name, val)
+		case "--cameras":
+			o.cameras = val
 		}
 	}
 	if len(o.images) == 0 {
@@ -215,12 +235,34 @@ func csvField(s string) string {
 	return s
 }
 
+// fmtOpt formats v with format f, or right-aligns "-" if r is nil.
+func fmtOpt(r *sfrResult, get func(*sfrResult) float64, f string, width int) string {
+	if r == nil {
+		return fmt.Sprintf("%*s", width, "-")
+	}
+	return fmt.Sprintf(f, get(r))
+}
+
 func main() {
 	o := parseArgs(os.Args[1:])
 	out := bufio.NewWriter(os.Stdout)
 	defer out.Flush()
 
-	var csvRows [][]string
+	var cameras []cameraConfig
+	cfgPath := o.cameras
+	if cfgPath == "" {
+		if _, err := os.Stat("cameras.json"); err == nil {
+			cfgPath = "cameras.json"
+		}
+	}
+	if cfgPath != "" {
+		var err error
+		if cameras, err = loadCameraConfigs(cfgPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error loading camera config: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
 	params := analyzeParams{
 		maxAngleDeg:   o.maxAngle,
 		trimFraction:  o.trim,
@@ -230,42 +272,145 @@ func main() {
 		oversample:    o.oversample,
 	}
 
+	// CSV rows: the plain format matches sfr_falloff.py; the extended format
+	// (one row per segment and channel) is used as soon as any image has
+	// CFA channels or a known pixel pitch.
+	var plainRows, extRows [][]string
+	extended := false
+
 	for _, imgPath := range o.images {
 		if _, err := os.Stat(imgPath); err != nil {
 			continue
 		}
 		out.Flush() // keep stdout/stderr ordering sensible
-		segments := analyzeEdgeFalloff(imgPath, params)
+		src, err := loadImageSource(imgPath, o, cameras)
+		if err != nil {
+			out.Flush()
+			fmt.Fprintf(os.Stderr, "Error loading %s: %v\n", imgPath, err)
+			fmt.Fprintf(out, "%s: No valid SFR segments detected.\n", imgPath)
+			continue
+		}
+		channels := []channel{{}}
+		if src.cfa != nil {
+			channels = src.cfa.channels()
+		}
+		if src.cfa != nil || src.pixelPitch > 0 {
+			extended = true
+		}
+		segments := analyzeEdgeFalloff(src.data, params, channels)
 		if len(segments) == 0 {
 			fmt.Fprintf(out, "%s: No valid SFR segments detected.\n", imgPath)
 			continue
 		}
-		fmt.Fprintf(out, "%s: %d SFR segments analyzed (%dx oversampling)\n", imgPath, len(segments), o.oversample)
-		fmt.Fprintf(out, "  %3s | %9s | %7s | %11s | %11s | %8s\n", "Seg", "SignedPos", "Angle", "MTF50 (c/p)", "MTF20 (c/p)", "Contrast")
-		fmt.Fprintf(out, "  %s\n", strings.Repeat("-", 62))
+
+		base := filepath.Base(imgPath)
+		lpmm := func(cyPx float64) string {
+			if src.pixelPitch <= 0 {
+				return ""
+			}
+			return pyRepr(pyRoundN(cyPx*1000/src.pixelPitch, 2))
+		}
 		for i, s := range segments {
-			fmt.Fprintf(out, "  %03d | %+9.3f | %+6.2f° | %11.4f | %11.4f | %8.3f\n",
-				i, s.signedPos, s.angleDeg, s.mtf50, s.mtf20, s.contrast)
-			csvRows = append(csvRows, []string{
-				filepath.Base(imgPath),
-				strconv.Itoa(i),
+			common := []string{
 				pyRepr(pyRoundN(s.midpoint[0], 2)),
 				pyRepr(pyRoundN(s.midpoint[1], 2)),
 				pyRepr(pyRoundN(s.signedPos, 4)),
 				pyRepr(pyRoundN(s.normRadius, 4)),
 				pyRepr(pyRoundN(s.angleDeg, 4)),
-				pyRepr(pyRoundN(s.mtf50, 5)),
-				pyRepr(pyRoundN(s.mtf20, 5)),
-				pyRepr(pyRoundN(s.contrast, 4)),
-			})
+			}
+			for c, r := range s.sfr {
+				if r == nil {
+					continue
+				}
+				vals := []string{
+					pyRepr(pyRoundN(r.mtf50, 5)),
+					pyRepr(pyRoundN(r.mtf20, 5)),
+					pyRepr(pyRoundN(r.contrast, 4)),
+				}
+				if channels[c].name == "" {
+					plainRows = append(plainRows, append(append([]string{base, strconv.Itoa(i)}, common...), vals...))
+				}
+				row := append(append([]string{base, strconv.Itoa(i), channels[c].name}, common...), vals...)
+				extRows = append(extRows, append(row, lpmm(r.mtf50), lpmm(r.mtf20)))
+			}
+		}
+
+		if src.cfa == nil {
+			// Whole-image analysis: identical to sfr_falloff.py.
+			fmt.Fprintf(out, "%s: %d SFR segments analyzed (%dx oversampling)\n", imgPath, len(segments), o.oversample)
+			fmt.Fprintf(out, "  %3s | %9s | %7s | %11s | %11s | %8s\n", "Seg", "SignedPos", "Angle", "MTF50 (c/p)", "MTF20 (c/p)", "Contrast")
+			fmt.Fprintf(out, "  %s\n", strings.Repeat("-", 62))
+			for i, s := range segments {
+				r := s.sfr[0]
+				fmt.Fprintf(out, "  %03d | %+9.3f | %+6.2f° | %11.4f | %11.4f | %8.3f\n",
+					i, s.signedPos, s.angleDeg, r.mtf50, r.mtf20, r.contrast)
+			}
+			continue
+		}
+
+		// Per-channel analysis: MTF50 and MTF20 (cycles/pixel) per channel.
+		pitchInfo := ""
+		if src.pixelPitch > 0 {
+			pitchInfo = fmt.Sprintf(", pixel pitch %g µm", src.pixelPitch)
+		}
+		fmt.Fprintf(out, "%s: %d SFR segments analyzed (%dx oversampling, CFA %s from %s%s)\n",
+			imgPath, len(segments), o.oversample, src.cfa, src.cfaOrigin, pitchInfo)
+		var hdr strings.Builder
+		fmt.Fprintf(&hdr, "  %3s | %9s | %7s", "Seg", "SignedPos", "Angle")
+		for _, metric := range []string{"MTF50", "MTF20"} {
+			for _, ch := range channels {
+				fmt.Fprintf(&hdr, " | %7s", metric+" "+ch.name)
+			}
+		}
+		fmt.Fprintln(out, hdr.String())
+		fmt.Fprintf(out, "  %s\n", strings.Repeat("-", hdr.Len()-2))
+		for i, s := range segments {
+			fmt.Fprintf(out, "  %03d | %+9.3f | %+6.2f°", i, s.signedPos, s.angleDeg)
+			for _, get := range []func(*sfrResult) float64{
+				func(r *sfrResult) float64 { return r.mtf50 },
+				func(r *sfrResult) float64 { return r.mtf20 },
+			} {
+				for c := range channels {
+					fmt.Fprintf(out, " | %s", fmtOpt(s.sfr[c], get, "%7.4f", 7))
+				}
+			}
+			fmt.Fprintln(out)
+		}
+		// Per-channel summary over all segments.
+		fmt.Fprintln(out, "  Mean MTF50 per channel (c/p"+map[bool]string{true: ", lp/mm", false: ""}[src.pixelPitch > 0]+"):")
+		for c, ch := range channels {
+			var sum float64
+			n := 0
+			for _, s := range segments {
+				if r := s.sfr[c]; r != nil {
+					sum += r.mtf50
+					n++
+				}
+			}
+			if n == 0 {
+				fmt.Fprintf(out, "    %s: -\n", ch.name)
+				continue
+			}
+			mean := sum / float64(n)
+			if src.pixelPitch > 0 {
+				fmt.Fprintf(out, "    %s: %.4f c/p, %.1f lp/mm (%d segments)\n", ch.name, mean, mean*1000/src.pixelPitch, n)
+			} else {
+				fmt.Fprintf(out, "    %s: %.4f c/p (%d segments)\n", ch.name, mean, n)
+			}
 		}
 	}
 
-	if o.csvPath != "" && len(csvRows) > 0 {
+	rows := plainRows
+	header := []string{"image", "segment_idx", "mid_x", "mid_y", "signed_pos", "norm_radius",
+		"angle_deg", "mtf50_cy_px", "mtf20_cy_px", "contrast"}
+	if extended {
+		rows = extRows
+		header = []string{"image", "segment_idx", "channel", "mid_x", "mid_y", "signed_pos", "norm_radius",
+			"angle_deg", "mtf50_cy_px", "mtf20_cy_px", "contrast", "mtf50_lp_mm", "mtf20_lp_mm"}
+	}
+	if o.csvPath != "" && len(rows) > 0 {
 		var sb strings.Builder
-		header := []string{"image", "segment_idx", "mid_x", "mid_y", "signed_pos", "norm_radius",
-			"angle_deg", "mtf50_cy_px", "mtf20_cy_px", "contrast"}
-		for _, row := range append([][]string{header}, csvRows...) {
+		for _, row := range append([][]string{header}, rows...) {
 			for j, f := range row {
 				if j > 0 {
 					sb.WriteByte(',')

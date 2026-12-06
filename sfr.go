@@ -1,9 +1,7 @@
 package main
 
 import (
-	"fmt"
 	"math"
-	"os"
 	"sort"
 )
 
@@ -12,14 +10,26 @@ type sfrResult struct {
 	freqs, mtf             []float64
 }
 
+// pixelFilter reports whether the pixel at (x, y) takes part in the edge
+// profile sampling. A nil filter includes every pixel.
+type pixelFilter func(x, y int) bool
+
+// channel is a subset of the pixels (e.g. one CFA color) whose SFR is
+// computed separately. An unnamed channel with a nil filter stands for the
+// whole image.
+type channel struct {
+	name    string
+	include pixelFilter
+}
+
 type segment struct {
 	p1, p2, midpoint [2]float64
 	angleDeg         float64
 	normRadius       float64
 	signedPos        float64
-	mtf50, mtf20     float64
-	contrast         float64
-	freqs, mtf       []float64
+	// sfr holds one result per analyzed channel (same order as the channels
+	// passed to analyzeEdgeFalloff); nil where the SFR could not be computed.
+	sfr []*sfrResult
 }
 
 // floorInt / ceilInt mirror Python's int(np.floor(v)) / int(np.ceil(v)).
@@ -29,9 +39,10 @@ func ceilInt(v float64) int  { return int(math.Ceil(v)) }
 // pyRound mirrors Python's round(v) (half to even) returning an int.
 func pyRound(v float64) int { return int(math.RoundToEven(v)) }
 
-// computeISO12233SFR computes the ISO 12233 SFR for the edge segment p1-p2.
+// computeISO12233SFR computes the ISO 12233 SFR for the edge segment p1-p2,
+// sampling only the pixels accepted by include (all pixels if nil).
 // See compute_iso12233_sfr in sfr_falloff.py.
-func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, oversample int) *sfrResult {
+func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, oversample int, include pixelFilter) *sfrResult {
 	h, w := data.h, data.w
 	x1, y1 := p1[0], p1[1]
 	x2, y2 := p2[0], p2[1]
@@ -56,6 +67,9 @@ func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, overs
 	var pVals []float32
 	for yy := iyMin; yy <= iyMax; yy++ {
 		for xx := ixMin; xx <= ixMax; xx++ {
+			if include != nil && !include(xx, yy) {
+				continue
+			}
 			dist := float64((float64(yy) - (float64(m*float64(xx)) + c)) * cosTheta)
 			if math.Abs(dist) <= roi {
 				dVals = append(dVals, dist)
@@ -228,13 +242,10 @@ type analyzeParams struct {
 	oversample    int
 }
 
-// analyzeEdgeFalloff mirrors analyze_edge_falloff in sfr_falloff.py.
-func analyzeEdgeFalloff(imagePath string, p analyzeParams) []segment {
-	data, err := loadGrayscale(imagePath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error loading %s: %v\n", imagePath, err)
-		return nil
-	}
+// analyzeEdgeFalloff mirrors analyze_edge_falloff in sfr_falloff.py. Edge
+// detection and tracking use all pixels; the SFR of each segment is computed
+// once per channel. A segment is reported if at least one channel succeeds.
+func analyzeEdgeFalloff(data *grayImage, p analyzeParams, channels []channel) []segment {
 	origH, origW := data.h, data.w
 	if origH < 50 || origW < 50 {
 		return nil
@@ -501,8 +512,13 @@ func analyzeEdgeFalloff(imagePath string, p analyzeParams) []segment {
 		y2 := float64(mLoc*segX2) + cLoc
 		p1 := [2]float64{segX1, y1}
 		p2 := [2]float64{segX2, y2}
-		sfr := computeISO12233SFR(data, p1, p2, p.roiHalfHeight, p.oversample)
-		if sfr == nil {
+		sfrs := make([]*sfrResult, len(channels))
+		anyValid := false
+		for i, ch := range channels {
+			sfrs[i] = computeISO12233SFR(data, p1, p2, p.roiHalfHeight, p.oversample, ch.include)
+			anyValid = anyValid || sfrs[i] != nil
+		}
+		if !anyValid {
 			continue
 		}
 		midX := 0.5 * (segX1 + segX2)
@@ -520,11 +536,7 @@ func analyzeEdgeFalloff(imagePath string, p analyzeParams) []segment {
 			angleDeg:   angleLoc,
 			normRadius: rad,
 			signedPos:  sign * rad,
-			mtf50:      sfr.mtf50,
-			mtf20:      sfr.mtf20,
-			contrast:   sfr.contrast,
-			freqs:      sfr.freqs,
-			mtf:        sfr.mtf,
+			sfr:        sfrs,
 		})
 	}
 	return results
