@@ -283,11 +283,13 @@ func main() {
 			continue
 		}
 		out.Flush() // keep stdout/stderr ordering sensible
+		meta := readMetadata(imgPath)
 		src, err := loadImageSource(imgPath, o, cameras)
 		if err != nil {
 			out.Flush()
 			fmt.Fprintf(os.Stderr, "Error loading %s: %v\n", imgPath, err)
 			fmt.Fprintf(out, "%s: No valid SFR segments detected.\n", imgPath)
+			printMeta(out, meta)
 			continue
 		}
 		channels := []channel{{}}
@@ -306,6 +308,7 @@ func main() {
 		segments := analyzeEdgeFalloff(src.data, params, channels)
 		if len(segments) == 0 {
 			fmt.Fprintf(out, "%s: No valid SFR segments detected.\n", imgPath)
+			printMeta(out, meta)
 			continue
 		}
 
@@ -342,25 +345,27 @@ func main() {
 		}
 
 		if src.cfa == nil {
-			// Whole-image analysis: identical to sfr_falloff.py.
+			// Whole-image analysis.
 			fmt.Fprintf(out, "%s: %d SFR segments analyzed (%dx oversampling)\n", imgPath, len(segments), o.oversample)
-			fmt.Fprintf(out, "  %3s | %9s | %7s | %11s | %11s | %8s\n", "Seg", "SignedPos", "Angle", "MTF50 (c/p)", "MTF20 (c/p)", "Contrast")
-			fmt.Fprintf(out, "  %s\n", strings.Repeat("-", 62))
+			printMeta(out, meta)
+			fmt.Fprintf(out, "  %3s | %9s | %7s | %11s | %8s\n", "Seg", "SignedPos", "Angle", "MTF50 (c/p)", "Contrast")
+			fmt.Fprintf(out, "  %s\n", strings.Repeat("-", 48))
 			for i, s := range segments {
 				r := s.sfr[0]
-				fmt.Fprintf(out, "  %03d | %+9.3f | %+6.2f° | %11.4f | %11.4f | %8.3f\n",
-					i, s.signedPos, s.angleDeg, r.mtf50, r.mtf20, r.contrast)
+				fmt.Fprintf(out, "  %03d | %+9.3f | %+6.2f° | %11.4f | %8.3f\n",
+					i, s.signedPos, s.angleDeg, r.mtf50, r.contrast)
 			}
 			continue
 		}
 
-		// Per-channel analysis: MTF50 and MTF20 (cycles/pixel) per channel.
+		// Per-channel analysis: MTF50 (cycles/pixel) per channel.
 		pitchInfo := ""
 		if src.pixelPitch > 0 {
 			pitchInfo = fmt.Sprintf(", pixel pitch %g µm", src.pixelPitch)
 		}
 		fmt.Fprintf(out, "%s: %d SFR segments analyzed (%dx oversampling, CFA %s from %s%s)\n",
 			imgPath, len(segments), o.oversample, src.cfa, src.cfaOrigin, pitchInfo)
+		printMeta(out, meta)
 		if len(wb) > 0 {
 			parts := make([]string, len(wb))
 			for i, m := range wb {
@@ -371,22 +376,15 @@ func main() {
 		}
 		var hdr strings.Builder
 		fmt.Fprintf(&hdr, "  %3s | %9s | %7s", "Seg", "SignedPos", "Angle")
-		for _, metric := range []string{"MTF50", "MTF20"} {
-			for _, ch := range channels {
-				fmt.Fprintf(&hdr, " | %7s", metric+" "+ch.name)
-			}
+		for _, ch := range channels {
+			fmt.Fprintf(&hdr, " | %7s", "MTF50 "+ch.name)
 		}
 		fmt.Fprintln(out, hdr.String())
 		fmt.Fprintf(out, "  %s\n", strings.Repeat("-", hdr.Len()-2))
 		for i, s := range segments {
 			fmt.Fprintf(out, "  %03d | %+9.3f | %+6.2f°", i, s.signedPos, s.angleDeg)
-			for _, get := range []func(*sfrResult) float64{
-				func(r *sfrResult) float64 { return r.mtf50 },
-				func(r *sfrResult) float64 { return r.mtf20 },
-			} {
-				for c := range channels {
-					fmt.Fprintf(out, " | %s", fmtOpt(s.sfr[c], get, "%7.4f", 7))
-				}
+			for c := range channels {
+				fmt.Fprintf(out, " | %s", fmtOpt(s.sfr[c], func(r *sfrResult) float64 { return r.mtf50 }, "%7.4f", 7))
 			}
 			fmt.Fprintln(out)
 		}

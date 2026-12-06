@@ -143,6 +143,7 @@ func findCamera(cfgs []cameraConfig, camera string) *cameraConfig {
 type rawMetadata struct {
 	camera        string // make and model, e.g. "Nikon Z 7"
 	filterPattern string // e.g. "RG/GB"; empty if none
+	meta          imageMeta
 }
 
 func dcrawIdentify(path string) (*rawMetadata, error) {
@@ -156,11 +157,23 @@ func dcrawIdentify(path string) (*rawMetadata, error) {
 		if !ok {
 			continue
 		}
+		val = strings.TrimSpace(val)
 		switch strings.TrimSpace(key) {
 		case "Camera":
-			md.camera = strings.TrimSpace(val)
+			md.camera = val
+			md.meta.camera = val
 		case "Filter pattern":
-			md.filterPattern = strings.TrimSpace(val)
+			md.filterPattern = val
+		case "ISO speed":
+			md.meta.iso = val
+		case "Shutter":
+			md.meta.exposure = strings.TrimSuffix(val, " sec") + " s"
+		case "Aperture":
+			md.meta.aperture = val
+		case "Focal length":
+			md.meta.focalLength = val
+		case "Timestamp":
+			md.meta.date = val
 		}
 	}
 	return md, nil
