@@ -57,59 +57,73 @@ func (h *histogram) percentile(q float64) float64 {
 	return a + (b-a)*(vi-lo)
 }
 
-// whiteBalance returns a copy of data in which every CFA color except the
-// reference (G, or the first color if there is no G) is mapped so that its
-// histogram percentiles match the reference color's, plus the reference
-// color and the maps used.
-func whiteBalance(data *grayImage, cfa *cfaPattern) (*grayImage, byte, []wbMap) {
-	hists := map[byte]*histogram{}
-	for y := 0; y < data.h; y++ {
-		for x := 0; x < data.w; x++ {
-			c := cfa.colorAt(x, y)
-			h := hists[c]
-			if h == nil {
-				h = &histogram{}
-				hists[c] = h
-			}
-			h.add(data.pix[y*data.w+x])
-		}
-	}
+// whiteBalance determines, for every CFA color except the reference (G,
+// or the first color if there is no G), the affine map that matches its
+// histogram percentiles to the reference color's. It returns the reference
+// color, the maps, and a pixelValue that applies them; the image itself is
+// not modified.
+func whiteBalance(data *grayImage, cfa *cfaPattern) (byte, []wbMap, pixelValue) {
 	chans := cfa.channels()
-	ref := chans[0].name[0]
-	for _, ch := range chans {
-		if ch.name == "G" {
-			ref = 'G'
+	colorIdx := map[byte]int{}
+	for i, ch := range chans {
+		colorIdx[ch.name[0]] = i
+	}
+	rows, cols := len(cfa.rows), len(cfa.rows[0])
+
+	// Histogram per color. Each column of the pattern has a fixed color
+	// within a row, so the inner loop needs no color lookup.
+	hists := make([]*histogram, len(chans))
+	for i := range hists {
+		hists[i] = &histogram{}
+	}
+	for y := 0; y < data.h; y++ {
+		line := data.pix[y*data.w : (y+1)*data.w]
+		prow := cfa.rows[y%rows]
+		for x0 := 0; x0 < cols && x0 < data.w; x0++ {
+			h := hists[colorIdx[prow[x0]]]
+			for x := x0; x < len(line); x += cols {
+				h.add(line[x])
+			}
 		}
 	}
-	refLo, refHi := hists[ref].percentile(wbLowPercentile), hists[ref].percentile(wbHighPercentile)
 
-	var maps []wbMap
-	lut := map[byte]wbMap{}
-	for _, ch := range chans {
+	ref := chans[0].name[0]
+	if _, ok := colorIdx['G']; ok {
+		ref = 'G'
+	}
+	refH := hists[colorIdx[ref]]
+	refLo, refHi := refH.percentile(wbLowPercentile), refH.percentile(wbHighPercentile)
+
+	maps := make([]wbMap, 0, len(chans)) // no reallocation: byColor points into it
+	byColor := map[byte]*wbMap{}
+	for i, ch := range chans {
 		c := ch.name[0]
 		if c == ref {
 			continue
 		}
-		lo, hi := hists[c].percentile(wbLowPercentile), hists[c].percentile(wbHighPercentile)
+		lo, hi := hists[i].percentile(wbLowPercentile), hists[i].percentile(wbHighPercentile)
 		m := wbMap{color: c, gain: 1}
 		if hi > lo {
 			m.gain = (refHi - refLo) / (hi - lo)
 			m.offset = refLo - m.gain*lo
 		}
 		maps = append(maps, m)
-		lut[c] = m
+		byColor[c] = &maps[len(maps)-1]
 	}
 
-	out := &grayImage{w: data.w, h: data.h, pix: make([]float32, len(data.pix))}
-	for y := 0; y < data.h; y++ {
-		for x := 0; x < data.w; x++ {
-			i := y*data.w + x
-			v := data.pix[i]
-			if m, ok := lut[cfa.colorAt(x, y)]; ok {
-				v = float32(m.gain*float64(v) + m.offset)
-			}
-			out.pix[i] = v
+	// Map per pattern position (nil: reference color, unchanged).
+	cells := make([][]*wbMap, rows)
+	for y, r := range cfa.rows {
+		cells[y] = make([]*wbMap, cols)
+		for x := 0; x < cols; x++ {
+			cells[y][x] = byColor[r[x]]
 		}
 	}
-	return out, ref, maps
+	value := func(x, y int, v float32) float32 {
+		if m := cells[y%rows][x%cols]; m != nil {
+			return float32(m.gain*float64(v) + m.offset)
+		}
+		return v
+	}
+	return ref, maps, value
 }

@@ -11,6 +11,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -143,7 +144,7 @@ func mean32(a []float32) float32 {
 // data with a Python-float q. The interpolation is done in float32.
 func percentile32(a []float32, q float64) float32 {
 	s := append([]float32(nil), a...)
-	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+	slices.Sort(s)
 	n := len(s)
 	qq := q / 100
 	vi := float64(float64(n-1) * qq)

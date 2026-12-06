@@ -14,14 +14,18 @@ type sfrResult struct {
 // profile sampling. A nil filter includes every pixel.
 type pixelFilter func(x, y int) bool
 
+// pixelValue maps the raw value v of the pixel at (x, y) to the value used
+// for the edge profile (e.g. white balancing). A nil pixelValue uses the
+// raw values.
+type pixelValue func(x, y int, v float32) float32
+
 // channel is a subset of the pixels (e.g. one CFA color) whose SFR is
 // computed separately. An unnamed channel with a nil filter stands for the
-// whole image. If data is set, the SFR is computed from it instead of the
-// analyzed image (e.g. a white-balanced copy).
+// whole image. If value is set, it maps the pixel values first.
 type channel struct {
 	name    string
 	include pixelFilter
-	data    *grayImage
+	value   pixelValue
 }
 
 type segment struct {
@@ -42,9 +46,10 @@ func ceilInt(v float64) int  { return int(math.Ceil(v)) }
 func pyRound(v float64) int { return int(math.RoundToEven(v)) }
 
 // computeISO12233SFR computes the ISO 12233 SFR for the edge segment p1-p2,
-// sampling only the pixels accepted by include (all pixels if nil).
+// sampling only the pixels accepted by include (all pixels if nil), with
+// values mapped by value (raw values if nil).
 // See compute_iso12233_sfr in sfr_falloff.py.
-func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, oversample int, include pixelFilter) *sfrResult {
+func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, oversample int, include pixelFilter, value pixelValue) *sfrResult {
 	h, w := data.h, data.w
 	x1, y1 := p1[0], p1[1]
 	x2, y2 := p2[0], p2[1]
@@ -65,8 +70,9 @@ func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, overs
 		return nil
 	}
 
-	var dVals []float64
-	var pVals []float32
+	capacity := (ixMax - ixMin + 1) * (iyMax - iyMin + 1)
+	dVals := make([]float64, 0, capacity)
+	pVals := make([]float32, 0, capacity)
 	for yy := iyMin; yy <= iyMax; yy++ {
 		for xx := ixMin; xx <= ixMax; xx++ {
 			if include != nil && !include(xx, yy) {
@@ -74,8 +80,12 @@ func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, overs
 			}
 			dist := float64((float64(yy) - (float64(m*float64(xx)) + c)) * cosTheta)
 			if math.Abs(dist) <= roi {
+				v := data.at(xx, yy)
+				if value != nil {
+					v = value(xx, yy, v)
+				}
 				dVals = append(dVals, dist)
-				pVals = append(pVals, data.at(xx, yy))
+				pVals = append(pVals, v)
 			}
 		}
 	}
@@ -84,7 +94,8 @@ func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, overs
 	}
 
 	// Ensure edge goes from dark (negative dist) to bright (positive dist).
-	var hi, lo []float32
+	hi := make([]float32, 0, len(pVals))
+	lo := make([]float32, 0, len(pVals))
 	for i, d := range dVals {
 		if d > 2.0 {
 			hi = append(hi, pVals[i])
@@ -114,7 +125,8 @@ func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, overs
 	}
 
 	esf := make([]float64, nBins)
-	var xpNZ, fpNZ []float64
+	xpNZ := make([]float64, 0, nBins)
+	fpNZ := make([]float64, 0, nBins)
 	for i := range esf {
 		if counts[i] > 0 {
 			esf[i] = sums[i] / float64(counts[i])
@@ -185,7 +197,8 @@ func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, overs
 	fftMag := rfftMag(lsfWin, nFFT, nOut)
 	d := 1.0 / float64(oversample)
 	val := 1.0 / float64(float64(nFFT)*d)
-	var freqs, mtf []float64
+	freqs := make([]float64, 0, nOut)
+	mtf := make([]float64, 0, nOut)
 	for k := 0; k < nOut; k++ {
 		f := float64(float64(k) * val)
 		if f <= 1.0 {
@@ -517,11 +530,7 @@ func analyzeEdgeFalloff(data *grayImage, p analyzeParams, channels []channel) []
 		sfrs := make([]*sfrResult, len(channels))
 		anyValid := false
 		for i, ch := range channels {
-			src := data
-			if ch.data != nil {
-				src = ch.data
-			}
-			sfrs[i] = computeISO12233SFR(src, p1, p2, p.roiHalfHeight, p.oversample, ch.include)
+			sfrs[i] = computeISO12233SFR(data, p1, p2, p.roiHalfHeight, p.oversample, ch.include, ch.value)
 			anyValid = anyValid || sfrs[i] != nil
 		}
 		if !anyValid {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/pprof"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,13 +35,14 @@ type options struct {
 	verbose    bool
 	xOrigin    string
 	xUnit      string
+	cpuProfile string
 }
 
 const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
                 [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
                 [--csv CSV] [--cfa CFA] [--pitch PITCH] [--cameras CAMERAS]
                 [--report DIR] [--x-origin {center,left}] [--x-unit {mm,px}]
-                [--jobs JOBS] [-v]
+                [--jobs JOBS] [--cpuprofile FILE] [-v]
                 images [images ...]
 `
 
@@ -82,6 +84,7 @@ options:
                         or pixels
   --jobs JOBS           Number of images analyzed in parallel (default: number
                         of CPUs, at most 8)
+  --cpuprofile FILE     Write a CPU profile (for "go tool pprof") to FILE
   -v, --verbose         With --report: also print the per-image MTF tables
 
 Raw files (.nef, .cr2, .arw, .raf, .dng, ...) are decoded with
@@ -102,7 +105,7 @@ func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
 		xOrigin: "center", xUnit: "mm"}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--cfa", "--pitch", "--cameras", "--report", "--x-origin", "--x-unit", "--jobs", "--verbose", "--help"}
+		"--cfa", "--pitch", "--cameras", "--report", "--x-origin", "--x-unit", "--jobs", "--cpuprofile", "--verbose", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -201,6 +204,8 @@ func parseArgs(args []string) options {
 			o.cameras = val
 		case "--report":
 			o.reportDir = val
+		case "--cpuprofile":
+			o.cpuProfile = val
 		case "--x-origin":
 			o.xOrigin = choice(name, val, "center", "left")
 		case "--x-unit":
@@ -321,16 +326,15 @@ func analyzeImage(path string, meta imageMeta, o options, cameras []cameraConfig
 	if src.pixelPitch == 0 && meta.pixelPitch > 0 {
 		src.pixelPitch, src.pitchOrigin = meta.pixelPitch, "EXIF focal plane resolution"
 	}
-	// One channel per CFA color, plus "Y": all pixels of the white-balanced
-	// image.
-	var balanced *grayImage
-	balanced, r.wbRef, r.wb = whiteBalance(src.data, src.cfa)
-	r.channels = append(src.cfa.channels(), channel{name: "Y", data: balanced})
+	// One channel per CFA color, plus "Y": all pixels, white-balanced.
+	var balance pixelValue
+	r.wbRef, r.wb, balance = whiteBalance(src.data, src.cfa)
+	r.channels = append(src.cfa.channels(), channel{name: "Y", value: balance})
 	r.segments = analyzeEdgeFalloff(src.data, params, r.channels)
 	// Keep only the image size; release the pixel data.
 	r.src.data = &grayImage{w: src.data.w, h: src.data.h}
 	for i := range r.channels {
-		r.channels[i].data = nil
+		r.channels[i].include, r.channels[i].value = nil, nil
 	}
 	return r
 }
@@ -426,15 +430,50 @@ func backupNote(backup string) string {
 	return "; previous version kept as " + backup
 }
 
+// exitHook, if set, runs before the program exits on an error (e.g. to
+// finish the CPU profile).
+var exitHook func()
+
 func fatal(problems []string) {
 	for _, p := range problems {
 		fmt.Fprintf(os.Stderr, "locastra: error: %s\n", p)
 	}
+	if exitHook != nil {
+		exitHook()
+	}
 	os.Exit(1)
+}
+
+// startCPUProfile starts writing a CPU profile to path and returns the
+// function that stops it.
+func startCPUProfile(path string) (func(), error) {
+	f, err := os.Create(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := pprof.StartCPUProfile(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			pprof.StopCPUProfile()
+			f.Close()
+		})
+	}, nil
 }
 
 func main() {
 	o := parseArgs(os.Args[1:])
+	if o.cpuProfile != "" {
+		stop, err := startCPUProfile(o.cpuProfile)
+		if err != nil {
+			fatal([]string{fmt.Sprintf("starting CPU profile: %v", err)})
+		}
+		exitHook = stop
+		defer stop()
+	}
 	out := bufio.NewWriter(os.Stdout)
 	defer out.Flush()
 
