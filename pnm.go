@@ -1,7 +1,8 @@
 package main
 
-// Netpbm (PBM/PGM/PPM/PFM) reader that mirrors Pillow's PpmImagePlugin, so
-// that pixel values match what load_grayscale_array sees in Python.
+// Netpbm (PBM/PGM/PPM) reader that mirrors Pillow's PpmImagePlugin, so
+// that pixel values match what load_grayscale_array sees in Python. Raw
+// files are decoded by dcraw into 16-bit binary PGM, which is read here.
 
 import (
 	"bufio"
@@ -20,7 +21,7 @@ func isPNMWhitespace(c byte) bool {
 
 // isPNM reports whether the header looks like a file Pillow opens as PPM.
 func isPNM(prefix []byte) bool {
-	return len(prefix) >= 2 && prefix[0] == 'P' && bytes.IndexByte([]byte("0123456fy"), prefix[1]) >= 0
+	return len(prefix) >= 2 && prefix[0] == 'P' && bytes.IndexByte([]byte("123456"), prefix[1]) >= 0
 }
 
 type pnmHeaderReader struct{ r *bufio.Reader }
@@ -110,13 +111,13 @@ func scaleSample(v, maxval, outMax int) int {
 	return int(math.RoundToEven(float64(float64(v)/float64(maxval)) * float64(outMax)))
 }
 
-// loadPNM decodes a netpbm file into float32 grayscale the way
+// loadPNM decodes a netpbm file into 16-bit grayscale the way
 // load_grayscale_array does after Image.open: "1" images become 0/1,
-// "L"/"I"/"F" keep their values, and "RGB" is converted with Pillow's L.
+// "L"/"I" keep their values, and "RGB" is converted with Pillow's L.
 func loadPNM(r *bufio.Reader) (*grayImage, error) {
 	h := pnmHeaderReader{r}
 	magic := h.readMagic()
-	modes := map[string]string{"P1": "1", "P2": "L", "P3": "RGB", "P4": "1", "P5": "L", "P6": "RGB", "Pf": "F"}
+	modes := map[string]string{"P1": "1", "P2": "L", "P3": "RGB", "P4": "1", "P5": "L", "P6": "RGB"}
 	mode, ok := modes[magic]
 	if !ok {
 		return nil, fmt.Errorf("unsupported netpbm variant %q", magic)
@@ -133,7 +134,7 @@ func loadPNM(r *bufio.Reader) (*grayImage, error) {
 		return nil, fmt.Errorf("invalid image size %dx%d", w, ht)
 	}
 	plain := magic == "P1" || magic == "P2" || magic == "P3"
-	g := &grayImage{w: w, h: ht, pix: make([]float32, w*ht)}
+	g := &grayImage{w: w, h: ht, pix: make([]uint16, w*ht)}
 	n := w * ht
 
 	switch mode {
@@ -169,36 +170,11 @@ func loadPNM(r *bufio.Reader) (*grayImage, error) {
 		for y := 0; y < ht; y++ {
 			for x := 0; x < w; x++ {
 				bit := buf[y*rowBytes+x/8] >> (7 - uint(x%8)) & 1
-				g.pix[y*w+x] = float32(1 - bit)
+				g.pix[y*w+x] = uint16(1 - bit)
 			}
 		}
 		return g, nil
 
-	case "F":
-		t, err := h.readToken()
-		if err != nil {
-			return nil, err
-		}
-		scale, err := strconv.ParseFloat(t, 64)
-		if err != nil || scale == 0 || math.IsInf(scale, 0) || math.IsNaN(scale) {
-			return nil, errors.New("scale must be finite and non-zero")
-		}
-		var order binary.ByteOrder = binary.BigEndian
-		if scale < 0 {
-			order = binary.LittleEndian
-		}
-		buf := make([]byte, 4*n)
-		if _, err := io.ReadFull(r, buf); err != nil {
-			return nil, errTruncated
-		}
-		// Rows are stored bottom-to-top.
-		for y := 0; y < ht; y++ {
-			src := buf[(ht-1-y)*w*4:]
-			for x := 0; x < w; x++ {
-				g.pix[y*w+x] = math.Float32frombits(order.Uint32(src[4*x:]))
-			}
-		}
-		return g, nil
 	}
 
 	maxval, err := h.readInt()
@@ -232,11 +208,11 @@ func loadPNM(r *bufio.Reader) (*grayImage, error) {
 			dst := g.pix[y*w : (y+1)*w]
 			if bpc == 2 {
 				for x := range dst {
-					dst[x] = float32(binary.BigEndian.Uint16(row[2*x:]))
+					dst[x] = binary.BigEndian.Uint16(row[2*x:])
 				}
 			} else {
 				for x := range dst {
-					dst[x] = float32(row[x])
+					dst[x] = uint16(row[x])
 				}
 			}
 		}
@@ -292,12 +268,12 @@ func loadPNM(r *bufio.Reader) (*grayImage, error) {
 
 	if bands == 1 {
 		for i, v := range samples {
-			g.pix[i] = float32(v)
+			g.pix[i] = uint16(v)
 		}
 	} else {
 		for i := 0; i < n; i++ {
 			r, gg, b := uint32(samples[3*i]), uint32(samples[3*i+1]), uint32(samples[3*i+2])
-			g.pix[i] = float32((r*19595 + gg*38470 + b*7471 + 0x8000) >> 16)
+			g.pix[i] = uint16((r*19595 + gg*38470 + b*7471 + 0x8000) >> 16)
 		}
 	}
 	return g, nil

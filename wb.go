@@ -21,15 +21,14 @@ type wbMap struct {
 	gain, offset float64
 }
 
-// histogram counts raw values, clamped and rounded to [0, 65535].
+// histogram counts 16-bit raw values.
 type histogram struct {
 	counts [65536]int
 	n      int
 }
 
-func (h *histogram) add(v float32) {
-	i := int(math.Round(float64(v)))
-	h.counts[min(max(i, 0), 65535)]++
+func (h *histogram) add(v uint16) {
+	h.counts[v]++
 	h.n++
 }
 
