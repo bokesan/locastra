@@ -1,0 +1,116 @@
+# locastra
+
+locastra measures how the sharpness of a camera lens changes across the
+image and with the aperture. It analyzes raw photos of a slanted edge
+using the ISO 12233 slanted-edge method and reports the MTF50, the spatial
+frequency at which contrast drops to 50 %, along the edge.
+
+The measurement works on the undemosaiced raw data, so the result does
+not depend on a raw converter's demosaicing or sharpening. Each color
+channel of the sensor's color filter array (R, G, B) is analyzed
+separately. A white-balanced combination of all pixels (Y) is analyzed as
+well. Comparing the channels shows chromatic aberrations. Comparing the
+apertures of a lens shows focus shift when stopping down.
+
+## Requirements
+
+- [Go](https://go.dev/) 1.27 or later, to build the program
+- [dcraw](https://github.com/bokesan/dcraw), in `PATH`, to decode the raw
+  files
+- [ExifTool](https://exiftool.org/), in `PATH` (recommended), to read the
+  camera, lens and exposure metadata. Without it, locastra falls back to
+  the metadata reported by dcraw, which lacks the lens name and image
+  orientation.
+
+## Building
+
+```sh
+go build
+```
+
+This produces the `locastra` executable in the current directory.
+
+## Usage
+
+```sh
+locastra [options] images...
+```
+
+The images must be raw files that dcraw can decode (`.nef`, `.cr2`,
+`.arw`, `.raf`, `.dng`, ...) from a camera with a color filter array,
+taken in landscape orientation. Each image should show one
+near-horizontal edge (within ±25°).
+
+Analyze a single image and print the MTF50 per segment and channel:
+
+```sh
+locastra --cameras cameras.json shot.NEF
+```
+
+Create HTML reports for a series of shots:
+
+```sh
+locastra --cameras cameras.json --report reports/ *.NEF
+```
+
+The images are grouped by camera, lens and focal length, and one report
+is written per group. Each report contains:
+
+- a summary table with the mean MTF50 per channel for each f-number,
+- one graph per f-number showing the MTF50 of the R, G, B and Y channels
+  across the image,
+- one focus-shift graph per channel, showing the MTF50 of all f-numbers.
+  With a tilted target, a focus shift moves the peak of the curve
+  sideways.
+
+Each combination of camera, lens, focal length and f-number may occur
+only once among the input images. Otherwise no report is generated.
+
+### Options
+
+| Option | Description |
+|---|---|
+| `--report DIR` | Write HTML reports into `DIR` |
+| `--csv FILE` | Write the MTF data of all segments and channels as CSV |
+| `--cameras FILE` | Camera configuration file (default: `cameras.json` in the current directory, if present) |
+| `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or dcraw) |
+| `--pitch UM` | Pixel pitch in micrometers; adds lp/mm values (default: from the camera configuration) |
+| `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8) |
+| `-v`, `--verbose` | With `--report`, also print the per-image MTF tables |
+| `--seg-len PX` | Length of the edge segments (default: 200) |
+| `--step PX` | Distance between segment starts (default: 100) |
+| `--roi-half-h PX` | Half-height of the analyzed region across the edge (default: 32) |
+| `--oversample N` | Oversampling factor of the edge spread function (default: 8) |
+| `--trim F` | Fraction of the detected edge ignored at each end (default: 0.05) |
+| `--max-angle DEG` | Maximum edge angle (default: 25) |
+
+`locastra -h` shows all options.
+
+### Camera configuration
+
+The camera configuration file supplies the color filter array pattern
+and the pixel pitch per camera model. The pixel pitch is needed to report
+the resolution in line pairs per millimeter (lp/mm). Without an entry, the
+CFA pattern reported by dcraw is used and results are given in cycles per
+pixel only.
+
+```json
+[
+    {
+        "make": "NIKON",
+        "models": ["D850", "Z 7", "Z 7_2", "Z 8", "Z 9"],
+        "pixelPitch": 4.34,
+        "cfaPattern": "RG/GB"
+    }
+]
+```
+
+`make` and `models` are matched case-insensitively against the camera
+name reported by dcraw (e.g. "Nikon Z 7"). `pixelPitch` is in
+micrometers. `cfaPattern` lists the rows of the pattern, separated by
+`/`; X-Trans patterns (6×6) are supported as well. See
+`resources/cameras.json` for more examples.
+
+## Taking the test images
+
+To be written.
