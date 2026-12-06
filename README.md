@@ -74,7 +74,7 @@ only once among the input images. Otherwise no report is generated.
 | `--x-origin center\|left` | Origin of the report graphs' X axis: the image center (default) or the left image edge |
 | `--x-unit mm\|px` | Unit of the report graphs' X axis: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
 | `--csv FILE` | Write the MTF data of all segments and channels as CSV |
-| `--cameras FILE` | Camera configuration file (default: `cameras.json` in the current directory, if present) |
+| `--cameras FILE` | Camera configuration file (default: see [Camera configuration](#camera-configuration)) |
 | `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or dcraw) |
 | `--pitch UM` | Pixel pitch in micrometers; adds lp/mm values (default: from the camera configuration or the EXIF focal plane resolution) |
 | `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8) |
@@ -109,6 +109,15 @@ axis in pixels.
     }
 ]
 ```
+
+Unless `--cameras` is given, locastra uses the first `cameras.json` found
+in:
+
+1. the current directory,
+2. `$XDG_CONFIG_HOME/locastra/` or, if that variable is not set,
+   `~/.config/locastra/` (Linux and macOS),
+3. the platform's configuration directory: `%APPDATA%\locastra\` on
+   Windows, `~/Library/Application Support/locastra/` on macOS.
 
 `make` and `models` are matched case-insensitively against the camera
 name reported by dcraw (e.g. "Nikon Z 7"). `pixelPitch` is in

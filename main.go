@@ -67,8 +67,11 @@ options:
                         config or dcraw)
   --pitch PITCH         Pixel pitch in micrometers, adds lp/mm (default: from
                         the camera config)
-  --cameras CAMERAS     Camera configuration file (default: cameras.json, if
-                        present)
+  --cameras CAMERAS     Camera configuration file (default: cameras.json in
+                        the current directory or in the "locastra" folder of
+                        the user configuration directory, e.g.
+                        ~/.config/locastra/cameras.json or
+                        %APPDATA%\locastra\cameras.json)
   --report DIR          Write HTML reports into DIR: one per camera, lens and
                         focal length, with one graph per f-number
   --x-origin {center,left}
@@ -430,9 +433,7 @@ func main() {
 	var cameras []cameraConfig
 	cfgPath := o.cameras
 	if cfgPath == "" {
-		if _, err := os.Stat("cameras.json"); err == nil {
-			cfgPath = "cameras.json"
-		}
+		cfgPath = findCameraConfig()
 	}
 	if cfgPath != "" {
 		var err error
@@ -458,7 +459,12 @@ func main() {
 	// otherwise the console just shows the progress.
 	showTables := !reportMode || o.verbose
 	if reportMode {
-		fmt.Fprintf(out, "%d raw files\n", len(o.images))
+		if cfgPath != "" {
+			fmt.Fprintf(out, "Camera config: %s\n", cfgPath)
+		} else {
+			fmt.Fprintln(out, "Camera config: none found")
+		}
+		fmt.Fprintf(out, "%d raw %s\n", len(o.images), map[bool]string{true: "file", false: "files"}[len(o.images) == 1])
 		fmt.Fprint(out, "Reading metadata... ")
 		out.Flush()
 	}

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -75,5 +78,55 @@ func TestStepTicker(t *testing.T) {
 	major, _ = labels(stepTicker{step: 1000, minor: 5}.Ticks(-4144, 4144))
 	if got, want := strings.Join(major, " "), "-4000 -3000 -2000 -1000 0 1000 2000 3000 4000"; got != want {
 		t.Errorf("px ticks: %q, want %q", got, want)
+	}
+}
+
+func TestFindCameraConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix config locations")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Chdir(t.TempDir()) // no cameras.json in the current directory
+
+	if got := findCameraConfig(); got != "" {
+		t.Fatalf("findCameraConfig() = %q, want none", got)
+	}
+	write := func(dir string) string {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, "cameras.json")
+		if err := os.WriteFile(p, []byte("[]"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// Platform config dir (~/Library/Application Support on macOS).
+	if d, err := os.UserConfigDir(); err == nil {
+		want := write(filepath.Join(d, "locastra"))
+		if got := findCameraConfig(); got != want {
+			t.Errorf("platform dir: got %q, want %q", got, want)
+		}
+	}
+	// ~/.config takes precedence.
+	want := write(filepath.Join(home, ".config", "locastra"))
+	if got := findCameraConfig(); got != want {
+		t.Errorf("~/.config: got %q, want %q", got, want)
+	}
+	// $XDG_CONFIG_HOME replaces ~/.config.
+	xdg := filepath.Join(home, "xdg")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	want = write(filepath.Join(xdg, "locastra"))
+	if got := findCameraConfig(); got != want {
+		t.Errorf("XDG_CONFIG_HOME: got %q, want %q", got, want)
+	}
+	// The current directory comes first.
+	write(".")
+	if got := findCameraConfig(); got != "cameras.json" {
+		t.Errorf("current directory: got %q, want %q", got, "cameras.json")
 	}
 }

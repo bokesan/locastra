@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -103,6 +104,48 @@ type cameraConfig struct {
 	Models     []string `json:"models"`
 	CFAPattern string   `json:"cfaPattern"`
 	PixelPitch float64  `json:"pixelPitch"` // micrometers
+}
+
+// cameraConfigCandidates lists the locations searched for the camera
+// configuration, in order: the current directory, then "locastra/" in the
+// user's configuration directories ($XDG_CONFIG_HOME or ~/.config on Unix
+// systems including macOS, and the platform directory reported by
+// os.UserConfigDir: %AppData% on Windows, ~/Library/Application Support on
+// macOS).
+func cameraConfigCandidates() []string {
+	const name = "cameras.json"
+	paths := []string{name}
+	var dirs []string
+	if runtime.GOOS != "windows" {
+		if x := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+			dirs = append(dirs, x)
+		} else if home, err := os.UserHomeDir(); err == nil {
+			dirs = append(dirs, filepath.Join(home, ".config"))
+		}
+	}
+	if d, err := os.UserConfigDir(); err == nil {
+		dirs = append(dirs, d)
+	}
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		p := filepath.Join(d, "locastra", name)
+		if !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// findCameraConfig returns the first existing camera configuration file
+// among the candidates, or "" if there is none.
+func findCameraConfig() string {
+	for _, p := range cameraConfigCandidates() {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	return ""
 }
 
 func loadCameraConfigs(path string) ([]cameraConfig, error) {
