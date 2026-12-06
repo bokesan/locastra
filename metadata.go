@@ -27,6 +27,7 @@ type imageMeta struct {
 	focalMM     float64 // 0 if unknown
 	fNumber     float64 // 0 if unknown
 	orientation int     // EXIF orientation 1-8; 0 if unknown
+	pixelPitch  float64 // micrometers, from the focal plane resolution; 0 if unknown
 }
 
 // portrait reports whether the EXIF orientation rotates the image by 90°.
@@ -65,7 +66,8 @@ func readMetadata(paths []string) []imageMeta {
 func exiftoolMetadata(paths []string) map[string]imageMeta {
 	res := map[string]imageMeta{}
 	args := append([]string{"-json", "-Make", "-Model", "-LensID", "-LensModel", "-Lens",
-		"-FocalLength", "-FNumber", "-ExposureTime", "-ISO", "-DateTimeOriginal", "-Orientation#", "--"}, paths...)
+		"-FocalLength", "-FNumber", "-ExposureTime", "-ISO", "-DateTimeOriginal", "-Orientation#",
+		"-FocalPlaneXResolution#", "-FocalPlaneResolutionUnit#", "--"}, paths...)
 	// exiftool exits non-zero if any file fails; the JSON of the others
 	// is still valid.
 	out, _ := exec.Command("exiftool", args...).Output()
@@ -103,9 +105,25 @@ func exiftoolMetadata(paths []string) map[string]imageMeta {
 		m.iso = get("ISO")
 		m.date = get("DateTimeOriginal")
 		m.orientation, _ = strconv.Atoi(get("Orientation"))
+		m.pixelPitch = focalPlanePitch(get("FocalPlaneXResolution"), get("FocalPlaneResolutionUnit"))
 		res[get("SourceFile")] = m
 	}
 	return res
+}
+
+// focalPlanePitch derives the pixel pitch (micrometers) from the EXIF
+// focal plane X resolution (pixels per unit) and resolution unit
+// (2 = inch, 3 = cm, 4 = mm, 5 = µm). It returns 0 if unknown.
+func focalPlanePitch(res, unit string) float64 {
+	r, err := strconv.ParseFloat(res, 64)
+	if err != nil || r <= 0 {
+		return 0
+	}
+	unitMicrons := map[string]float64{"2": 25400, "3": 10000, "4": 1000, "5": 1}[unit]
+	if unitMicrons == 0 {
+		return 0
+	}
+	return unitMicrons / r
 }
 
 // cameraName joins make and model, avoiding repetitions such as

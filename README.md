@@ -71,10 +71,12 @@ only once among the input images. Otherwise no report is generated.
 | Option | Description |
 |---|---|
 | `--report DIR` | Write HTML reports into `DIR` |
+| `--x-origin center\|left` | Origin of the report graphs' X axis: the image center (default) or the left image edge |
+| `--x-unit mm\|px` | Unit of the report graphs' X axis: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
 | `--csv FILE` | Write the MTF data of all segments and channels as CSV |
 | `--cameras FILE` | Camera configuration file (default: `cameras.json` in the current directory, if present) |
 | `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or dcraw) |
-| `--pitch UM` | Pixel pitch in micrometers; adds lp/mm values (default: from the camera configuration) |
+| `--pitch UM` | Pixel pitch in micrometers; adds lp/mm values (default: from the camera configuration or the EXIF focal plane resolution) |
 | `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8) |
 | `-v`, `--verbose` | With `--report`, also print the per-image MTF tables |
 | `--seg-len PX` | Length of the edge segments (default: 200) |
@@ -90,9 +92,12 @@ only once among the input images. Otherwise no report is generated.
 
 The camera configuration file supplies the color filter array pattern
 and the pixel pitch per camera model. The pixel pitch is needed to report
-the resolution in line pairs per millimeter (lp/mm). Without an entry, the
-CFA pattern reported by dcraw is used and results are given in cycles per
-pixel only.
+the resolution in line pairs per millimeter (lp/mm) and to scale the
+graphs' X axis in millimeters. Without an entry, the CFA pattern reported
+by dcraw is used, and the pixel pitch is derived from the EXIF focal plane
+resolution if the camera records it (Nikon cameras, for example, do not).
+If the pitch is unknown, results are given in cycles per pixel and the X
+axis in pixels.
 
 ```json
 [

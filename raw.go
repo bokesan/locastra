@@ -222,18 +222,23 @@ func dcrawError(err error) error {
 
 // imageSource is a decoded raw image plus what is known about its sensor.
 type imageSource struct {
-	data       *grayImage
-	cfa        *cfaPattern
-	cfaOrigin  string  // where the CFA pattern came from
-	pixelPitch float64 // micrometers; 0 if unknown
+	data        *grayImage
+	cfa         *cfaPattern
+	cfaOrigin   string  // where the CFA pattern came from
+	pixelPitch  float64 // micrometers; 0 if unknown
+	pitchOrigin string  // where the pixel pitch came from
 }
 
 // loadImageSource decodes a raw file with dcraw. The CFA pattern comes from
 // (in order of precedence) the --cfa option, the camera configuration, or
 // dcraw's metadata; files without a CFA (monochrome sensors) are rejected.
-// The pixel pitch comes from the --pitch option or the camera configuration.
+// The pixel pitch comes from the --pitch option or the camera configuration
+// (the caller may fall back to the image metadata).
 func loadImageSource(path string, o options, cfgs []cameraConfig) (*imageSource, error) {
-	src := &imageSource{pixelPitch: o.pitch}
+	src := &imageSource{}
+	if o.pitch > 0 {
+		src.pixelPitch, src.pitchOrigin = o.pitch, "--pitch"
+	}
 	if o.cfa != "" {
 		p, err := parseCFAPattern(o.cfa)
 		if err != nil {
@@ -268,8 +273,8 @@ func loadImageSource(path string, o options, cfgs []cameraConfig) (*imageSource,
 	if src.cfa == nil {
 		return nil, errors.New("no color filter array pattern (monochrome sensor?); use --cfa to specify one")
 	}
-	if src.pixelPitch == 0 && cam != nil {
-		src.pixelPitch = cam.PixelPitch
+	if src.pixelPitch == 0 && cam != nil && cam.PixelPitch > 0 {
+		src.pixelPitch, src.pitchOrigin = cam.PixelPitch, "camera config"
 	}
 	if src.data, err = dcrawDecode(path); err != nil {
 		return nil, err

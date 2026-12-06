@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"gonum.org/v1/plot"
+)
 
 func TestReportFileName(t *testing.T) {
 	tests := []struct {
@@ -25,5 +30,50 @@ func TestReportFileName(t *testing.T) {
 		if got := reportFileName(g); got != tc.want {
 			t.Errorf("reportFileName(%q, %q, %g) = %q, want %q", tc.camera, tc.lens, tc.focal, got, tc.want)
 		}
+	}
+}
+
+func TestFocalPlanePitch(t *testing.T) {
+	tests := []struct {
+		res, unit string
+		want      float64
+	}{
+		{"5852.71", "2", 25400 / 5852.71}, // pixels per inch
+		{"2304", "3", 10000.0 / 2304},     // pixels per cm
+		{"230.4", "4", 1000 / 230.4},      // pixels per mm
+		{"0.25", "5", 4},                  // pixels per µm
+		{"", "2", 0},
+		{"5852.71", "1", 0}, // no unit
+		{"0", "2", 0},
+	}
+	for _, tc := range tests {
+		if got := focalPlanePitch(tc.res, tc.unit); got != tc.want {
+			t.Errorf("focalPlanePitch(%q, %q) = %g, want %g", tc.res, tc.unit, got, tc.want)
+		}
+	}
+}
+
+func TestStepTicker(t *testing.T) {
+	labels := func(ticks []plot.Tick) (major []string, minor int) {
+		for _, tk := range ticks {
+			if tk.Label != "" {
+				major = append(major, tk.Label)
+			} else {
+				minor++
+			}
+		}
+		return major, minor
+	}
+	major, minor := labels(stepTicker{step: 5, minor: 5}.Ticks(-17.98, 17.98))
+	if got, want := strings.Join(major, " "), "-15 -10 -5 0 5 10 15"; got != want || minor != 28 {
+		t.Errorf("mm ticks: %q (%d minor), want %q (28 minor)", got, minor, want)
+	}
+	major, _ = labels(stepTicker{step: 0.1, minor: 2}.Ticks(0, 0.45))
+	if got, want := strings.Join(major, " "), "0.0 0.1 0.2 0.3 0.4"; got != want {
+		t.Errorf("MTF ticks: %q, want %q", got, want)
+	}
+	major, _ = labels(stepTicker{step: 1000, minor: 5}.Ticks(-4144, 4144))
+	if got, want := strings.Join(major, " "), "-4000 -3000 -2000 -1000 0 1000 2000 3000 4000"; got != want {
+		t.Errorf("px ticks: %q, want %q", got, want)
 	}
 }

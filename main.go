@@ -32,12 +32,15 @@ type options struct {
 	reportDir  string
 	jobs       int
 	verbose    bool
+	xOrigin    string
+	xUnit      string
 }
 
 const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
                 [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
                 [--csv CSV] [--cfa CFA] [--pitch PITCH] [--cameras CAMERAS]
-                [--report DIR] [--jobs JOBS] [-v]
+                [--report DIR] [--x-origin {center,left}] [--x-unit {mm,px}]
+                [--jobs JOBS] [-v]
                 images [images ...]
 `
 
@@ -68,6 +71,12 @@ options:
                         present)
   --report DIR          Write HTML reports into DIR: one per camera, lens and
                         focal length, with one graph per f-number
+  --x-origin {center,left}
+                        Origin of the report graphs' X axis: the image center
+                        (default) or the left image edge
+  --x-unit {mm,px}      Unit of the report graphs' X axis: millimeters on the
+                        sensor (default; pixels if the pixel pitch is unknown)
+                        or pixels
   --jobs JOBS           Number of images analyzed in parallel (default: number
                         of CPUs, at most 8)
   -v, --verbose         With --report: also print the per-image MTF tables
@@ -87,9 +96,10 @@ func argError(msg string) {
 // parseArgs parses arguments like Python's argparse: options may appear
 // anywhere, as "--opt value" or "--opt=value", and may be abbreviated.
 func parseArgs(args []string) options {
-	o := options{segLen: 200, step: 100, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25}
+	o := options{segLen: 200, step: 100, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
+		xOrigin: "center", xUnit: "mm"}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--cfa", "--pitch", "--cameras", "--report", "--jobs", "--verbose", "--help"}
+		"--cfa", "--pitch", "--cameras", "--report", "--x-origin", "--x-unit", "--jobs", "--verbose", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -188,6 +198,10 @@ func parseArgs(args []string) options {
 			o.cameras = val
 		case "--report":
 			o.reportDir = val
+		case "--x-origin":
+			o.xOrigin = choice(name, val, "center", "left")
+		case "--x-unit":
+			o.xUnit = choice(name, val, "mm", "px")
 		case "--jobs":
 			o.jobs = parseInt(name, val)
 			if o.jobs < 1 {
@@ -199,6 +213,21 @@ func parseArgs(args []string) options {
 		argError("the following arguments are required: images")
 	}
 	return o
+}
+
+// choice validates an option value against its allowed choices.
+func choice(name, val string, choices ...string) string {
+	for _, c := range choices {
+		if val == c {
+			return val
+		}
+	}
+	quoted := make([]string, len(choices))
+	for i, c := range choices {
+		quoted[i] = "'" + c + "'"
+	}
+	argError(fmt.Sprintf("argument %s: invalid choice: '%s' (choose from %s)", name, val, strings.Join(quoted, ", ")))
+	return ""
 }
 
 func looksNumeric(s string) bool {
@@ -286,6 +315,9 @@ func analyzeImage(path string, meta imageMeta, o options, cameras []cameraConfig
 		return r
 	}
 	r.src = src
+	if src.pixelPitch == 0 && meta.pixelPitch > 0 {
+		src.pixelPitch, src.pitchOrigin = meta.pixelPitch, "EXIF focal plane resolution"
+	}
 	// One channel per CFA color, plus "Y": all pixels of the white-balanced
 	// image.
 	var balanced *grayImage
@@ -314,7 +346,7 @@ func printResult(out *bufio.Writer, r *imageResult, o options) {
 	src := r.src
 	pitchInfo := ""
 	if src.pixelPitch > 0 {
-		pitchInfo = fmt.Sprintf(", pixel pitch %g µm", src.pixelPitch)
+		pitchInfo = fmt.Sprintf(", pixel pitch %.4g µm from %s", src.pixelPitch, src.pitchOrigin)
 	}
 	fmt.Fprintf(out, "%s: %d SFR segments analyzed (%dx oversampling, CFA %s from %s%s)\n",
 		r.path, len(r.segments), o.oversample, src.cfa, src.cfaOrigin, pitchInfo)
@@ -569,7 +601,8 @@ func main() {
 			fatal([]string{err.Error()})
 		}
 		for _, g := range groupResults(ok) {
-			path, err := writeReport(o.reportDir, g, params)
+			ropts := reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm"}
+			path, err := writeReport(o.reportDir, g, params, ropts)
 			if err != nil {
 				out.Flush()
 				fatal([]string{fmt.Sprintf("writing report: %v", err)})

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gonum.org/v1/plot"
@@ -141,15 +142,130 @@ func plotutilColor(i int) color.Color {
 
 var svgPreamble = regexp.MustCompile(`(?s)^.*?(<svg)`)
 
+// reportOptions controls the presentation of the reports.
+type reportOptions struct {
+	xCenter bool // X axis origin at the image center instead of the left edge
+	xMM     bool // X axis in millimeters (if the pixel pitch is known)
+}
+
+// xAxis maps sensor X coordinates (pixels) to graph X positions.
+type xAxis struct {
+	center  bool
+	mmPerPx float64 // 0: axis in pixels
+	width   float64 // image width in pixels
+}
+
+// newXAxis returns the X axis for images like r. Millimeters fall back to
+// pixels if the pixel pitch is unknown.
+func newXAxis(o reportOptions, r *imageResult) xAxis {
+	a := xAxis{center: o.xCenter, width: float64(r.src.data.w)}
+	if o.xMM && r.src.pixelPitch > 0 {
+		a.mmPerPx = r.src.pixelPitch / 1000
+	}
+	return a
+}
+
+func (a xAxis) pos(px float64) float64 {
+	if a.center {
+		px -= a.width / 2
+	}
+	if a.mmPerPx > 0 {
+		return px * a.mmPerPx
+	}
+	return px
+}
+
+func (a xAxis) unit() string {
+	if a.mmPerPx > 0 {
+		return "mm"
+	}
+	return "px"
+}
+
+func (a xAxis) label() string {
+	if a.center {
+		return "X offset from image center (" + a.unit() + ")"
+	}
+	return "X position (" + a.unit() + ")"
+}
+
+// setup configures the plot's X axis: labeled ticks every 5 mm or 1000
+// px, with minor ticks every 1 mm or 200 px.
+func (a xAxis) setup(p *plot.Plot) {
+	p.X.Label.Text = a.label()
+	p.X.Min, p.X.Max = a.pos(0), a.pos(a.width)
+	if a.mmPerPx > 0 {
+		p.X.Tick.Marker = stepTicker{step: 5, minor: 5}
+	} else {
+		p.X.Tick.Marker = stepTicker{step: 1000, minor: 5}
+	}
+}
+
+// setupMTFAxis configures the Y axis for MTF50 values: labeled ticks every
+// 0.1 cycles/pixel, minor ticks every 0.05.
+func setupMTFAxis(p *plot.Plot, yMax float64) {
+	p.Y.Label.Text = "MTF50 (cycles/pixel)"
+	p.Y.Min, p.Y.Max = 0, yMax
+	p.Y.Tick.Marker = stepTicker{step: 0.1, minor: 2}
+}
+
+// stepTicker places labeled ticks at multiples of step and minor-1
+// unlabeled ticks between them.
+type stepTicker struct {
+	step  float64
+	minor int // number of intervals between labeled ticks
+}
+
+func (t stepTicker) Ticks(lo, hi float64) []plot.Tick {
+	decimals := max(0, int(math.Ceil(-math.Log10(t.step)-1e-9)))
+	sub := t.step / float64(t.minor)
+	var ticks []plot.Tick
+	for k := math.Ceil(lo/sub - 1e-9); k*sub <= hi+1e-9*t.step; k++ {
+		v := k * sub
+		tk := plot.Tick{Value: v}
+		if int(math.Round(k))%t.minor == 0 {
+			label := strconv.FormatFloat(v, 'f', decimals, 64)
+			if strings.Trim(label, "-0.") == "" {
+				label = strings.TrimPrefix(label, "-") // no "-0"
+			}
+			tk.Label = label
+		}
+		ticks = append(ticks, tk)
+	}
+	return ticks
+}
+
+// format formats a graph X position for tables.
+func (a xAxis) format(v float64) string {
+	f := "%.0f"
+	if a.mmPerPx > 0 {
+		f = "%.2f"
+	}
+	if a.center {
+		f = "%+" + f[1:]
+	}
+	return fmt.Sprintf(f, v)
+}
+
+// description explains the X values for the report text.
+func (a xAxis) description() string {
+	unit := "pixels"
+	if a.mmPerPx > 0 {
+		unit = "millimeters on the sensor"
+	}
+	if a.center {
+		return unit + ", relative to the image center"
+	}
+	return unit + ", from the left image edge"
+}
+
 // mtfGraph renders the MTF50 of each channel over the X position as SVG.
-func mtfGraph(r *imageResult, yMax float64) (template.HTML, error) {
+func mtfGraph(r *imageResult, ax xAxis, yMax float64) (template.HTML, error) {
 	p := plot.New()
 	p.Title.Text = fmt.Sprintf("f/%g", r.meta.fNumber)
 	p.Title.TextStyle.Font.Size = vg.Points(14)
-	p.X.Label.Text = "X position (px)"
-	p.Y.Label.Text = "MTF50 (cycles/pixel)"
-	p.X.Min, p.X.Max = 0, float64(r.src.data.w)
-	p.Y.Min, p.Y.Max = 0, yMax
+	ax.setup(p)
+	setupMTFAxis(p, yMax)
 	p.Add(plotter.NewGrid())
 	p.Legend.Top = false
 	p.Legend.Left = false
@@ -159,12 +275,7 @@ func mtfGraph(r *imageResult, yMax float64) (template.HTML, error) {
 	p.Legend.ThumbnailWidth = vg.Points(22)
 
 	for c, ch := range r.channels {
-		var pts plotter.XYs
-		for _, s := range r.segments {
-			if res := s.sfr[c]; res != nil {
-				pts = append(pts, plotter.XY{X: s.midpoint[0], Y: res.mtf50})
-			}
-		}
+		pts := mtfPoints(r, c, ax)
 		if len(pts) == 0 {
 			continue
 		}
@@ -207,21 +318,23 @@ func renderSVG(p *plot.Plot, legend *plot.Legend) (template.HTML, error) {
 	return template.HTML(svg), nil
 }
 
-// mtfPoints returns the (X position, MTF50) points of channel c.
-func mtfPoints(r *imageResult, c int) plotter.XYs {
+// mtfPoints returns the (X position, MTF50) points of channel c, with X
+// mapped by ax.
+func mtfPoints(r *imageResult, c int, ax xAxis) plotter.XYs {
 	var pts plotter.XYs
 	for _, s := range r.segments {
 		if res := s.sfr[c]; res != nil {
-			pts = append(pts, plotter.XY{X: s.midpoint[0], Y: res.mtf50})
+			pts = append(pts, plotter.XY{X: ax.pos(s.midpoint[0]), Y: res.mtf50})
 		}
 	}
 	return pts
 }
 
-// peakPosition returns the X position of the MTF50 maximum of channel c,
-// after smoothing over 5 neighboring segments; ok is false without data.
-func peakPosition(r *imageResult, c int) (x float64, ok bool) {
-	pts := mtfPoints(r, c)
+// peakPosition returns the X position (mapped by ax) of the MTF50 maximum
+// of channel c, after smoothing over 5 neighboring segments; ok is false
+// without data.
+func peakPosition(r *imageResult, c int, ax xAxis) (x float64, ok bool) {
+	pts := mtfPoints(r, c, ax)
 	if len(pts) == 0 {
 		return 0, false
 	}
@@ -257,15 +370,13 @@ func apertureColor(t float64) color.Color {
 
 // focusShiftGraph plots the MTF50 of one channel for every aperture of the
 // group. With a tilted target, a focus shift moves the peak along X.
-func focusShiftGraph(g *reportGroup, c int, yMax float64) (template.HTML, error) {
+func focusShiftGraph(g *reportGroup, c int, ax xAxis, yMax float64) (template.HTML, error) {
 	name := g.images[0].channels[c].name
 	p := plot.New()
 	p.Title.Text = "Focus shift — channel " + name
 	p.Title.TextStyle.Font.Size = vg.Points(14)
-	p.X.Label.Text = "X position (px)"
-	p.Y.Label.Text = "MTF50 (cycles/pixel)"
-	p.X.Min, p.X.Max = 0, float64(g.images[0].src.data.w)
-	p.Y.Min, p.Y.Max = 0, yMax
+	ax.setup(p)
+	setupMTFAxis(p, yMax)
 	p.Add(plotter.NewGrid())
 
 	legend := plot.NewLegend()
@@ -275,7 +386,7 @@ func focusShiftGraph(g *reportGroup, c int, yMax float64) (template.HTML, error)
 	legend.Padding = vg.Points(2.5)
 	n := len(g.images)
 	for i, r := range g.images {
-		pts := mtfPoints(r, c)
+		pts := mtfPoints(r, c, ax)
 		if len(pts) == 0 {
 			continue
 		}
@@ -350,6 +461,7 @@ type reportData struct {
 	Graphs                                         []reportGraph
 	FocusGraphs                                    []template.HTML
 	Peaks                                          []peakRow
+	XDescription                                   string
 }
 
 var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
@@ -423,7 +535,7 @@ shift when stopping down moves the peak along the X axis.</p>
 {{end}}</tbody>
 </table>
 <p>Peak X: position of the highest MTF50 after averaging over 5 neighboring
-segments, in pixels.</p>
+segments, in {{.XDescription}}.</p>
 </body>
 </html>
 `))
@@ -457,11 +569,12 @@ func wbDescription(r *imageResult) string {
 
 // writeReport writes the HTML report of one group into dir and returns the
 // file path.
-func writeReport(dir string, g *reportGroup, p analyzeParams) (string, error) {
+func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (string, error) {
 	if len(g.images) == 0 {
 		return "", errors.New("empty report group")
 	}
 	first := g.images[0]
+	ax := newXAxis(o, first)
 
 	// Common Y range for all graphs of the report.
 	yMax := 0.0
@@ -489,7 +602,7 @@ func writeReport(dir string, g *reportGroup, p analyzeParams) (string, error) {
 		d.Lens = "unknown"
 	}
 	if first.src.pixelPitch > 0 {
-		d.Pitch = fmt.Sprintf("%g µm", first.src.pixelPitch)
+		d.Pitch = fmt.Sprintf("%g µm (%s)", first.src.pixelPitch, first.src.pitchOrigin)
 		d.HasLpmm = true
 	}
 	for _, ch := range first.channels {
@@ -516,7 +629,7 @@ func writeReport(dir string, g *reportGroup, p analyzeParams) (string, error) {
 		}
 		d.Rows = append(d.Rows, row)
 
-		svg, err := mtfGraph(r, yMax)
+		svg, err := mtfGraph(r, ax, yMax)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", r.path, err)
 		}
@@ -530,7 +643,7 @@ func writeReport(dir string, g *reportGroup, p analyzeParams) (string, error) {
 	}
 
 	for c := range first.channels {
-		svg, err := focusShiftGraph(g, c, yMax)
+		svg, err := focusShiftGraph(g, c, ax, yMax)
 		if err != nil {
 			return "", err
 		}
@@ -539,14 +652,15 @@ func writeReport(dir string, g *reportGroup, p analyzeParams) (string, error) {
 	for _, r := range g.images {
 		row := peakRow{FNumber: fmt.Sprintf("f/%g", r.meta.fNumber)}
 		for c := range r.channels {
-			if x, ok := peakPosition(r, c); ok {
-				row.Peaks = append(row.Peaks, fmt.Sprintf("%.0f", x))
+			if x, ok := peakPosition(r, c, ax); ok {
+				row.Peaks = append(row.Peaks, ax.format(x))
 			} else {
 				row.Peaks = append(row.Peaks, "–")
 			}
 		}
 		d.Peaks = append(d.Peaks, row)
 	}
+	d.XDescription = ax.description()
 
 	var buf bytes.Buffer
 	if err := reportTemplate.Execute(&buf, d); err != nil {
