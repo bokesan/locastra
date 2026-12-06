@@ -300,11 +300,28 @@ func init() {
 	plotter.DefaultFont = plot.DefaultFont
 }
 
+var fileNameUnsafe = regexp.MustCompile(`[^A-Za-z0-9.\-]+`)
+
+// lensNamesFocalLength reports whether the lens name states the focal
+// length as a single value ("60mm", "50 mm"), as prime lens names do. Zoom
+// ranges such as "24-70mm" do not count.
+func lensNamesFocalLength(lens string, focalMM float64) bool {
+	f := regexp.QuoteMeta(fmt.Sprintf("%g", focalMM))
+	if focalMM == math.Trunc(focalMM) {
+		f += `(?:\.0+)?`
+	}
+	return regexp.MustCompile(`(?i)(?:^|[^0-9.\-])` + f + `\s?mm\b`).MatchString(lens)
+}
+
 // reportFileName derives a file name from the group's camera, lens and
-// focal length.
+// focal length. The focal length is left out if the lens name already
+// contains it.
 func reportFileName(g *reportGroup) string {
-	name := fmt.Sprintf("%s_%s_%gmm", g.camera, g.lens, g.focalMM)
-	name = regexp.MustCompile(`[^A-Za-z0-9.\-]+`).ReplaceAllString(name, "_")
+	name := g.camera + "_" + g.lens
+	if !lensNamesFocalLength(g.lens, g.focalMM) {
+		name += fmt.Sprintf("_%gmm", g.focalMM)
+	}
+	name = fileNameUnsafe.ReplaceAllString(name, "_")
 	return strings.Trim(name, "_.") + ".html"
 }
 
