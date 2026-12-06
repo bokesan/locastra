@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"gonum.org/v1/plot"
+	"gonum.org/v1/plot/plotter"
 )
 
 func TestReportFileName(t *testing.T) {
@@ -128,5 +130,41 @@ func TestFindCameraConfig(t *testing.T) {
 	write(".")
 	if got := findCameraConfig(); got != "cameras.json" {
 		t.Errorf("current directory: got %q, want %q", got, "cameras.json")
+	}
+}
+
+// synthCurve samples an MTF-like curve peaking at peakX, with deterministic
+// pseudo-noise, every step pixels.
+func synthCurve(peakX, step, noise float64) plotter.XYs {
+	var pts plotter.XYs
+	for x := 1700.0; x <= 6400; x += step {
+		d := (x - peakX) / 1500
+		y := 0.30 - 0.12*d*d + noise*math.Sin(x*0.37)*math.Cos(x*0.011)
+		pts = append(pts, plotter.XY{X: x, Y: y})
+	}
+	return pts
+}
+
+func TestFindPeak(t *testing.T) {
+	for _, step := range []float64{100, 50, 20} {
+		got, ok := findPeak(synthCurve(4321, step, 0.008))
+		if !ok || math.Abs(got-4321) > 60 {
+			t.Errorf("step %g: peak %v (ok=%v), want about 4321", step, got, ok)
+		}
+	}
+	// Exact parabola: the vertex is found exactly.
+	if got, _ := findPeak(synthCurve(3777, 50, 0)); math.Abs(got-3777) > 1e-6 {
+		t.Errorf("noise-free peak %v, want 3777", got)
+	}
+	// Monotonic curve: the maximum is at the right end of the data.
+	var rising plotter.XYs
+	for x := 0.0; x <= 2000; x += 50 {
+		rising = append(rising, plotter.XY{X: x, Y: x / 10000})
+	}
+	if got, _ := findPeak(rising); got < 1700 {
+		t.Errorf("rising curve: peak %v, want near the right end", got)
+	}
+	if _, ok := findPeak(nil); ok {
+		t.Error("empty input: ok = true")
 	}
 }

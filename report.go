@@ -330,27 +330,67 @@ func mtfPoints(r *imageResult, c int, ax xAxis) plotter.XYs {
 	return pts
 }
 
+// Peak finding parameters, in pixels, so that the result does not depend
+// on the segment step.
+const (
+	peakSmoothHalfWidth = 250.0 // moving average used to locate the maximum
+	peakFitHalfWidth    = 500.0 // parabola fit around that maximum
+)
+
 // peakPosition returns the X position (mapped by ax) of the MTF50 maximum
-// of channel c, after smoothing over 5 neighboring segments; ok is false
-// without data.
+// of channel c; ok is false without data.
 func peakPosition(r *imageResult, c int, ax xAxis) (x float64, ok bool) {
-	pts := mtfPoints(r, c, ax)
+	px, ok := findPeak(mtfPoints(r, c, xAxis{}))
+	return ax.pos(px), ok
+}
+
+// findPeak locates the maximum of the (X-sorted) points: the highest value
+// of a moving average over ±peakSmoothHalfWidth, refined by the vertex of
+// a parabola fitted to the points within ±peakFitHalfWidth of it. If the
+// parabola does not open downward or its vertex lies outside the fitted
+// range (e.g. for flat curves), the moving-average maximum is used.
+func findPeak(pts plotter.XYs) (float64, bool) {
 	if len(pts) == 0 {
 		return 0, false
 	}
-	const half = 2
-	best := math.Inf(-1)
-	for i := range pts {
-		lo, hi := max(0, i-half), min(len(pts)-1, i+half)
-		sum := 0.0
-		for j := lo; j <= hi; j++ {
-			sum += pts[j].Y
+	// Moving average in pixels.
+	best, peak := math.Inf(-1), pts[0].X
+	lo, hi := 0, 0 // window [lo, hi)
+	sum := 0.0
+	for _, p := range pts {
+		for hi < len(pts) && pts[hi].X <= p.X+peakSmoothHalfWidth {
+			sum += pts[hi].Y
+			hi++
 		}
-		if avg := sum / float64(hi-lo+1); avg > best {
-			best, x = avg, pts[i].X
+		for pts[lo].X < p.X-peakSmoothHalfWidth {
+			sum -= pts[lo].Y
+			lo++
+		}
+		if avg := sum / float64(hi-lo); avg > best {
+			best, peak = avg, p.X
 		}
 	}
-	return x, true
+
+	// Parabola fit (in coordinates relative to the peak, for conditioning).
+	var xs, ys []float64
+	fitLo, fitHi := math.Inf(1), math.Inf(-1)
+	for _, p := range pts {
+		if math.Abs(p.X-peak) <= peakFitHalfWidth {
+			xs = append(xs, p.X-peak)
+			ys = append(ys, p.Y)
+			fitLo, fitHi = math.Min(fitLo, p.X), math.Max(fitHi, p.X)
+		}
+	}
+	if len(xs) < 5 {
+		return peak, true
+	}
+	coef := polyfit(xs, ys, 2) // a*x² + b*x + c
+	if a, b := coef[0], coef[1]; a < 0 {
+		if v := peak - b/(2*a); v >= fitLo && v <= fitHi {
+			return v, true
+		}
+	}
+	return peak, true
 }
 
 // apertureColor interpolates a viridis-like palette: t=0 (widest aperture)
@@ -534,8 +574,9 @@ shift when stopping down moves the peak along the X axis.</p>
 {{range .Peaks}}<tr><td>{{.FNumber}}</td>{{range .Peaks}}<td class="num">{{.}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>
-<p>Peak X: position of the highest MTF50 after averaging over 5 neighboring
-segments, in {{.XDescription}}.</p>
+<p>Peak X: position of the MTF50 maximum, in {{.XDescription}}. It is the
+vertex of a parabola fitted to the segments within ±500 px of the highest
+value of a ±250 px moving average.</p>
 </body>
 </html>
 `))

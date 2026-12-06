@@ -80,7 +80,7 @@ only once among the input images. Otherwise no report is generated.
 | `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8) |
 | `-v`, `--verbose` | With `--report`, also print the per-image MTF tables |
 | `--seg-len PX` | Length of the edge segments (default: 200) |
-| `--step PX` | Distance between segment starts (default: 100) |
+| `--step PX` | Distance between segment starts (default: 50). Smaller steps give denser, smoother-looking curves, but no additional precision: overlapping segments share most of their pixels |
 | `--roi-half-h PX` | Half-height of the analyzed region across the edge (default: 32) |
 | `--oversample N` | Oversampling factor of the edge spread function (default: 8) |
 | `--trim F` | Fraction of the detected edge ignored at each end (default: 0.05) |

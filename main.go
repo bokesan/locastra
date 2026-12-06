@@ -54,7 +54,7 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --seg-len SEG_LEN     Segment length in px (default: 200)
-  --step STEP           Step size in px (default: 100)
+  --step STEP           Step size in px (default: 50)
   --roi-half-h ROI_HALF_H
                         ROI half-height perpendicular to edge (default: 32 px)
   --oversample OVERSAMPLE
@@ -99,7 +99,7 @@ func argError(msg string) {
 // parseArgs parses arguments like Python's argparse: options may appear
 // anywhere, as "--opt value" or "--opt=value", and may be abbreviated.
 func parseArgs(args []string) options {
-	o := options{segLen: 200, step: 100, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
+	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
 		xOrigin: "center", xUnit: "mm"}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
 		"--cfa", "--pitch", "--cameras", "--report", "--x-origin", "--x-unit", "--jobs", "--verbose", "--help"}
