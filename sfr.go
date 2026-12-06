@@ -1,0 +1,531 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"sort"
+)
+
+type sfrResult struct {
+	mtf50, mtf20, contrast float64
+	freqs, mtf             []float64
+}
+
+type segment struct {
+	p1, p2, midpoint [2]float64
+	angleDeg         float64
+	normRadius       float64
+	signedPos        float64
+	mtf50, mtf20     float64
+	contrast         float64
+	freqs, mtf       []float64
+}
+
+// floorInt / ceilInt mirror Python's int(np.floor(v)) / int(np.ceil(v)).
+func floorInt(v float64) int { return int(math.Floor(v)) }
+func ceilInt(v float64) int  { return int(math.Ceil(v)) }
+
+// pyRound mirrors Python's round(v) (half to even) returning an int.
+func pyRound(v float64) int { return int(math.RoundToEven(v)) }
+
+// computeISO12233SFR computes the ISO 12233 SFR for the edge segment p1-p2.
+// See compute_iso12233_sfr in sfr_falloff.py.
+func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, oversample int) *sfrResult {
+	h, w := data.h, data.w
+	x1, y1 := p1[0], p1[1]
+	x2, y2 := p2[0], p2[1]
+	if x2 <= x1+10 {
+		return nil
+	}
+	roi := float64(roiHalfHeight)
+
+	m := (y2 - y1) / (x2 - x1)
+	c := y1 - float64(m*x1)
+	cosTheta := 1.0 / math.Sqrt(1.0+float64(m*m))
+
+	ixMin := max(0, floorInt(x1))
+	ixMax := min(w-1, ceilInt(x2))
+	iyMin := max(0, floorInt(math.Min(y1, y2)-roi))
+	iyMax := min(h-1, ceilInt(math.Max(y1, y2)+roi))
+	if ixMax-ixMin < 20 || iyMax-iyMin < 16 {
+		return nil
+	}
+
+	var dVals []float64
+	var pVals []float32
+	for yy := iyMin; yy <= iyMax; yy++ {
+		for xx := ixMin; xx <= ixMax; xx++ {
+			dist := float64((float64(yy) - (float64(m*float64(xx)) + c)) * cosTheta)
+			if math.Abs(dist) <= roi {
+				dVals = append(dVals, dist)
+				pVals = append(pVals, data.at(xx, yy))
+			}
+		}
+	}
+	if len(dVals) < 100 {
+		return nil
+	}
+
+	// Ensure edge goes from dark (negative dist) to bright (positive dist).
+	var hi, lo []float32
+	for i, d := range dVals {
+		if d > 2.0 {
+			hi = append(hi, pVals[i])
+		}
+		if d < -2.0 {
+			lo = append(lo, pVals[i])
+		}
+	}
+	if mean32(hi) < mean32(lo) {
+		for i := range pVals {
+			pVals[i] = -pVals[i]
+		}
+	}
+
+	// 1. Bin into oversampled ESF.
+	nBins := 2 * roiHalfHeight * oversample
+	binEdges := linspace(-roi, roi, nBins+1)
+	sums := make([]float64, nBins)
+	counts := make([]int, nBins)
+	for i, d := range dVals {
+		// np.digitize(d, edges) - 1 == searchsorted(edges, d, 'right') - 1
+		idx := sort.Search(len(binEdges), func(k int) bool { return binEdges[k] > d }) - 1
+		if idx >= 0 && idx < nBins {
+			sums[idx] += float64(pVals[i])
+			counts[idx]++
+		}
+	}
+
+	esf := make([]float64, nBins)
+	var xpNZ, fpNZ []float64
+	for i := range esf {
+		if counts[i] > 0 {
+			esf[i] = sums[i] / float64(counts[i])
+			xpNZ = append(xpNZ, float64(i))
+			fpNZ = append(fpNZ, esf[i])
+		}
+	}
+	if float64(len(xpNZ)) < float64(nBins)*0.55 {
+		// Edge angle is too close to 0 deg to populate the phase bins.
+		return nil
+	}
+	if len(xpNZ) != nBins {
+		xBins := make([]float64, nBins)
+		for i := range xBins {
+			xBins[i] = float64(i)
+		}
+		esf = interp(xBins, xpNZ, fpNZ)
+	}
+
+	// Local Michelson contrast across the ROI.
+	lowVal := mean64(esf[:oversample*4])
+	highVal := mean64(esf[nBins-oversample*4:])
+	denomContrast := math.Abs(highVal) + math.Abs(lowVal)
+	contrast := 0.0
+	if denomContrast > 1e-6 {
+		contrast = math.Abs(highVal-lowVal) / denomContrast
+	}
+	if contrast < 0.05 {
+		return nil
+	}
+
+	// 2. Differentiate ESF with [-0.5, 0, +0.5].
+	lsf := make([]float64, nBins)
+	for i := 1; i < nBins-1; i++ {
+		lsf[i] = 0.5 * (esf[i+1] - esf[i-1])
+	}
+	lsf[0] = esf[1] - esf[0]
+	lsf[nBins-1] = esf[nBins-1] - esf[nBins-2]
+
+	// 3. Center LSF at peak and apply a Hamming window.
+	peakIdx := argmax64(lsf)
+	shift := nBins/2 - peakIdx
+	lsfCentered := make([]float64, nBins)
+	for i := range lsf {
+		lsfCentered[((i+shift)%nBins+nBins)%nBins] = lsf[i]
+	}
+	if shift > 0 {
+		for i := 0; i < shift; i++ {
+			lsfCentered[i] = 0
+		}
+	} else if shift < 0 {
+		for i := nBins + shift; i < nBins; i++ {
+			lsfCentered[i] = 0
+		}
+	}
+	window := hamming(nBins)
+	lsfWin := make([]float64, nBins)
+	for i := range lsfWin {
+		lsfWin[i] = lsfCentered[i] * window[i]
+	}
+	if pairwiseSum64(lsfWin) <= 1e-9 {
+		return nil
+	}
+
+	// 4. FFT and discrete-derivative sinc correction.
+	nFFT := max(2048, 1<<int(math.Ceil(math.Log2(float64(nBins*4)))))
+	nOut := nFFT/2 + 1
+	fftMag := rfftMag(lsfWin, nFFT, nOut)
+	d := 1.0 / float64(oversample)
+	val := 1.0 / float64(float64(nFFT)*d)
+	var freqs, mtf []float64
+	for k := 0; k < nOut; k++ {
+		f := float64(float64(k) * val)
+		if f <= 1.0 {
+			freqs = append(freqs, f)
+			mtf = append(mtf, fftMag[k]/fftMag[0])
+		}
+	}
+	for i, f := range freqs {
+		arg2 := float64(float64(2.0*pi)*f) / float64(oversample)
+		corr := 1.0
+		if arg2 > 1e-6 {
+			corr = arg2 / math.Sin(arg2)
+		}
+		mtf[i] = mtf[i] * corr
+	}
+	mtf[0] = 1.0
+
+	// 5. Interpolate MTF50 and MTF20.
+	interpMTFFreq := func(target float64) float64 {
+		idx := -1
+		for i, v := range mtf {
+			if v <= target {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return freqs[len(freqs)-1]
+		}
+		if idx == 0 {
+			return 0.0
+		}
+		f0, f1 := freqs[idx-1], freqs[idx]
+		m0, m1 := mtf[idx-1], mtf[idx]
+		if math.Abs(m0-m1) < 1e-9 {
+			return f0
+		}
+		return f0 + float64((target-m0)*(f1-f0))/(m1-m0)
+	}
+
+	return &sfrResult{
+		mtf50:    interpMTFFreq(0.50),
+		mtf20:    interpMTFFreq(0.20),
+		contrast: contrast,
+		freqs:    freqs,
+		mtf:      mtf,
+	}
+}
+
+type analyzeParams struct {
+	maxAngleDeg   float64
+	trimFraction  float64
+	segmentLength float64
+	segmentStep   float64
+	roiHalfHeight int
+	oversample    int
+}
+
+// analyzeEdgeFalloff mirrors analyze_edge_falloff in sfr_falloff.py.
+func analyzeEdgeFalloff(imagePath string, p analyzeParams) []segment {
+	data, err := loadGrayscale(imagePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error loading %s: %v\n", imagePath, err)
+		return nil
+	}
+	origH, origW := data.h, data.w
+	if origH < 50 || origW < 50 {
+		return nil
+	}
+
+	// --- PHASE 1: COARSE GLOBAL LINE DETECTION ---
+	stride := max(1, origW/600)
+	h := (origH + stride - 1) / stride
+	w := (origW + stride - 1) / stride
+	small := make([]float32, h*w)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			small[y*w+x] = data.at(x*stride, y*stride)
+		}
+	}
+
+	kernelX := []float32{1.0 / float32(10.0), 2.0 / float32(10.0), 3.0 / float32(10.0), 2.0 / float32(10.0), 1.0 / float32(10.0)}
+	smoothed := make([]float32, h*w)
+	for y := 0; y < h; y++ {
+		copy(smoothed[y*w:(y+1)*w], convolveSame32(small[y*w:(y+1)*w], kernelX))
+	}
+	gh := h - 2
+	gradY := make([]float32, gh*w)
+	for y := 0; y < gh; y++ {
+		for x := 0; x < w; x++ {
+			v := smoothed[(y+2)*w+x] - smoothed[y*w+x]
+			if v < 0 {
+				v = -v
+			}
+			gradY[y*w+x] = v
+		}
+	}
+	gAt := func(y, x int) float32 { return gradY[y*w+x] }
+
+	nh := gh - 2
+	nms := make([]float32, nh*w)
+	for y := 0; y < nh; y++ {
+		for x := 0; x < w; x++ {
+			c := gAt(y+1, x)
+			if c >= gAt(y, x) && c > gAt(y+2, x) {
+				nms[y*w+x] = c
+			}
+		}
+	}
+
+	dynamicRange := percentile32(small, 99.5) - percentile32(small, 0.5)
+	if dynamicRange <= 0 {
+		return nil
+	}
+	var positive []float32
+	for _, v := range nms {
+		if v > 0 {
+			positive = append(positive, v)
+		}
+	}
+	if len(positive) == 0 {
+		return nil
+	}
+
+	edgeThresh := dynamicRange * float32(0.10)
+	if p75 := percentile32(positive, 75); p75 > edgeThresh {
+		edgeThresh = p75
+	}
+	var xs, ys []int
+	var weights []float32
+	for y := 0; y < nh; y++ {
+		for x := 0; x < w; x++ {
+			if v := nms[y*w+x]; v >= edgeThresh {
+				xs = append(xs, x)
+				ys = append(ys, y+2)
+				weights = append(weights, v)
+			}
+		}
+	}
+	if len(xs) < 20 {
+		return nil
+	}
+
+	cx, cy := float64(w)/2.0, float64(h)/2.0
+	degs := linspace(-p.maxAngleDeg, p.maxAngleDeg, 251)
+	d2r := pi / 180.0
+	slopes := make([]float64, len(degs))
+	for i, a := range degs {
+		slopes[i] = math.Tan(float64(a * d2r))
+	}
+
+	accumulator := make([]float64, len(slopes)*h)
+	for a, s := range slopes {
+		row := accumulator[a*h : (a+1)*h]
+		for n := range xs {
+			dx := float64(xs[n]) - cx
+			y0 := float64(ys[n]) - float64(dx*s)
+			bin := int32(math.RoundToEven(y0))
+			if bin >= 0 && int(bin) < h {
+				row[bin] += float64(weights[n])
+			}
+		}
+	}
+
+	bestA, bestY0 := 0, 0
+	bestScore := math.Inf(-1)
+	first := true
+	hHalf := float64(h) * 0.5
+	for a := range slopes {
+		for y := 0; y < h; y++ {
+			t := math.Abs(float64(y)-cy) / hHalf
+			penalty := 1.0 + float64(3.0*float64(t*t))
+			score := accumulator[a*h+y] / penalty
+			if first || score > bestScore {
+				bestScore, bestA, bestY0, first = score, a, y, false
+			}
+		}
+	}
+	mCoarse := slopes[bestA]
+	cCoarse := float64(bestY0) - float64(mCoarse*cx)
+
+	// --- PHASE 2: ENDPOINT DETECTION & TRIMMING ---
+	colStrength := make([]float32, w)
+	for x := 0; x < w; x++ {
+		yc := int(math.RoundToEven(float64(mCoarse*float64(x)) + cCoarse))
+		if yc >= 3 && yc < h-3 {
+			mx := gAt(yc-2, x)
+			for y := yc - 1; y <= yc; y++ {
+				if v := gAt(y, x); v > mx {
+					mx = v
+				}
+			}
+			colStrength[x] = mx
+		}
+	}
+	segThresh := colStrength[argmax32(colStrength)] * float32(0.35)
+	var activeX []int
+	for x, v := range colStrength {
+		if v > segThresh {
+			activeX = append(activeX, x)
+		}
+	}
+	if len(activeX) < 10 {
+		return nil
+	}
+
+	gap := max(4, w/40)
+	var bestRun []int
+	runStart := 0
+	for i := 1; i <= len(activeX); i++ {
+		if i == len(activeX) || activeX[i]-activeX[i-1] > gap {
+			if run := activeX[runStart:i]; len(run) > len(bestRun) {
+				bestRun = run
+			}
+			runStart = i
+		}
+	}
+
+	rawX1 := float64(bestRun[0] * stride)
+	rawX2 := float64(bestRun[len(bestRun)-1] * stride)
+	segSpan := rawX2 - rawX1
+	trimPx := segSpan * math.Min(math.Max(p.trimFraction, 0.0), 0.35)
+	xStart := math.Max(float64(p.roiHalfHeight+5), rawX1+trimPx)
+	xEnd := math.Min(float64(origW-p.roiHalfHeight-5), rawX2-trimPx)
+	if xEnd-xStart < p.segmentLength {
+		return nil
+	}
+
+	// --- PHASE 3: FULL-RESOLUTION SUB-PIXEL DISTORTION TRACKING ---
+	const sampleStep = 4
+	halfWin := max(25, origW/180)
+	derivKernel := []float32{-1.0, -3.0, -4.0, 0.0, 4.0, 3.0, 1.0}
+	var tx, ty []float64
+	for ix := pyRound(xStart); ix < pyRound(xEnd)+1; ix += sampleStep {
+		ryEst := float64(float64(mCoarse*(float64(ix)/float64(stride)))+cCoarse) * float64(stride)
+		y0 := max(4, pyRound(ryEst)-halfWin)
+		y1 := min(origH-4, pyRound(ryEst)+halfWin)
+		if y1-y0 < 9 {
+			continue
+		}
+		strip := make([]float32, y1-y0)
+		for i := range strip {
+			strip[i] = data.at(ix, y0+i)
+		}
+		grad := convolveSame32(strip, derivKernel)
+		for i := range grad {
+			if grad[i] < 0 {
+				grad[i] = -grad[i]
+			}
+		}
+		n := len(grad)
+		for i := 0; i < 3 && i < n; i++ {
+			grad[i] = 0
+			grad[n-1-i] = 0
+		}
+
+		pk := argmax32(grad)
+		if grad[pk] <= 0 {
+			continue
+		}
+		// The parabola fit runs in float32 (numpy scalars); the clipped
+		// delta is then converted to a Python float.
+		delta := 0.0
+		if pk > 0 && pk < n-1 {
+			gm, gz, gp := grad[pk-1], grad[pk], grad[pk+1]
+			t := float32(2.0 * gz)
+			t = float32(gm - t)
+			t = float32(t + gp)
+			denom := float32(2.0 * t)
+			var d32 float32
+			if float32(math.Abs(float64(denom))) > float32(1e-6) {
+				d32 = (gm - gp) / denom
+			}
+			delta = math.Min(math.Max(float64(d32), -0.5), 0.5)
+		}
+		tx = append(tx, float64(ix))
+		ty = append(ty, float64(y0+pk)+delta)
+	}
+	if len(tx) < 20 {
+		return nil
+	}
+
+	poly := polyfit(tx, ty, 3)
+	residuals := make([]float64, len(tx))
+	for i := range tx {
+		residuals[i] = math.Abs(ty[i] - polyval(poly, tx[i]))
+	}
+	inlierThresh := math.Max(2.0, percentile64(residuals, 90))
+	{
+		var ntx, nty []float64
+		for i, r := range residuals {
+			if r < inlierThresh {
+				ntx = append(ntx, tx[i])
+				nty = append(nty, ty[i])
+			}
+		}
+		tx, ty = ntx, nty
+	}
+
+	// --- PHASE 4: SEGMENTATION & ISO 12233 SFR CALCULATION ---
+	imgCx, imgCy := float64(origW)/2.0, float64(origH)/2.0
+	maxRadius := math.Hypot(imgCx, imgCy)
+	cosM := math.Cos(math.Atan(mCoarse))
+	approxDx := float64(p.segmentLength * cosM)
+	stepDx := float64(p.segmentStep * cosM)
+	r2d := 180.0 / pi
+
+	results := []segment{}
+	for curX := xStart; curX+approxDx <= xEnd; curX += stepDx {
+		segX1 := curX
+		segX2 := curX + approxDx
+		var mx, my []float64
+		for i, t := range tx {
+			if t >= segX1 && t <= segX2 {
+				mx = append(mx, t)
+				my = append(my, ty[i])
+			}
+		}
+		if len(mx) < 12 {
+			continue
+		}
+		lin := polyfit(mx, my, 1)
+		mLoc, cLoc := lin[0], lin[1]
+		angleLoc := float64(math.Atan(mLoc) * r2d)
+		if math.Abs(angleLoc) > p.maxAngleDeg {
+			continue
+		}
+		y1 := float64(mLoc*segX1) + cLoc
+		y2 := float64(mLoc*segX2) + cLoc
+		p1 := [2]float64{segX1, y1}
+		p2 := [2]float64{segX2, y2}
+		sfr := computeISO12233SFR(data, p1, p2, p.roiHalfHeight, p.oversample)
+		if sfr == nil {
+			continue
+		}
+		midX := 0.5 * (segX1 + segX2)
+		midY := 0.5 * (y1 + y2)
+		rad := math.Hypot(midX-imgCx, midY-imgCy) / maxRadius
+		sign := 0.0
+		if d := midX - imgCx; d > 0 {
+			sign = 1
+		} else if d < 0 {
+			sign = -1
+		}
+		results = append(results, segment{
+			p1: p1, p2: p2,
+			midpoint:   [2]float64{midX, midY},
+			angleDeg:   angleLoc,
+			normRadius: rad,
+			signedPos:  sign * rad,
+			mtf50:      sfr.mtf50,
+			mtf20:      sfr.mtf20,
+			contrast:   sfr.contrast,
+			freqs:      sfr.freqs,
+			mtf:        sfr.mtf,
+		})
+	}
+	return results
+}
