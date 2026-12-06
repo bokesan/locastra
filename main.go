@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 type options struct {
@@ -30,12 +31,13 @@ type options struct {
 	cameras    string
 	reportDir  string
 	jobs       int
+	verbose    bool
 }
 
 const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
                 [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
                 [--csv CSV] [--cfa CFA] [--pitch PITCH] [--cameras CAMERAS]
-                [--report DIR] [--jobs JOBS]
+                [--report DIR] [--jobs JOBS] [-v]
                 images [images ...]
 `
 
@@ -68,6 +70,7 @@ options:
                         focal length, with one graph per f-number
   --jobs JOBS           Number of images analyzed in parallel (default: number
                         of CPUs, at most 8)
+  -v, --verbose         With --report: also print the per-image MTF tables
 
 Raw files (.nef, .cr2, .arw, .raf, .dng, ...) are decoded with
 "dcraw -c -4 -D -t 0" and analyzed per CFA color channel and for all
@@ -86,7 +89,7 @@ func argError(msg string) {
 func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 100, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--cfa", "--pitch", "--cameras", "--report", "--jobs", "--help"}
+		"--cfa", "--pitch", "--cameras", "--report", "--jobs", "--verbose", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -110,6 +113,10 @@ func parseArgs(args []string) options {
 		}
 		if a == "--" {
 			onlyPositional = true
+			continue
+		}
+		if a == "-v" {
+			o.verbose = true
 			continue
 		}
 		if a == "-h" {
@@ -143,6 +150,13 @@ func parseArgs(args []string) options {
 		if name == "--help" {
 			fmt.Print(usage + help)
 			os.Exit(0)
+		}
+		if name == "--verbose" {
+			if hasVal {
+				argError("argument --verbose: ignored explicit argument '" + val + "'")
+			}
+			o.verbose = true
+			continue
 		}
 		if !hasVal {
 			if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && args[i+1] != "-" && !looksNumeric(args[i+1])) {
@@ -407,7 +421,20 @@ func main() {
 	if len(problems) > 0 {
 		fatal(problems)
 	}
+	reportMode := o.reportDir != ""
+	// In report mode the per-image tables are only shown with --verbose;
+	// otherwise the console just shows the progress.
+	showTables := !reportMode || o.verbose
+	if reportMode {
+		fmt.Fprintf(out, "%d raw files\n", len(o.images))
+		fmt.Fprint(out, "Reading metadata... ")
+		out.Flush()
+	}
 	metas := readMetadata(o.images)
+	if reportMode {
+		fmt.Fprintln(out, "done")
+		out.Flush()
+	}
 	for i, m := range metas {
 		if m.portrait() {
 			problems = append(problems, fmt.Sprintf("%s: portrait orientation; only landscape images are supported", o.images[i]))
@@ -420,7 +447,25 @@ func main() {
 		if o.reportDir != "" {
 			problems = append(problems, "no report generated")
 		}
+		out.Flush()
 		fatal(problems)
+	}
+	if reportMode {
+		pending := make([]*imageResult, len(o.images))
+		for i := range o.images {
+			pending[i] = &imageResult{path: o.images[i], meta: metas[i]}
+		}
+		groups := groupResults(pending)
+		fmt.Fprintf(out, "%d %s found:\n", len(groups), map[bool]string{true: "group", false: "groups"}[len(groups) == 1])
+		for _, g := range groups {
+			fNums := fmt.Sprintf("f/%g", g.images[0].meta.fNumber)
+			if n := len(g.images); n > 1 {
+				fNums += fmt.Sprintf("–f/%g", g.images[n-1].meta.fNumber)
+			}
+			fmt.Fprintf(out, "  %s: %d %s (%s)\n", g.title(), len(g.images),
+				map[bool]string{true: "image", false: "images"}[len(g.images) == 1], fNums)
+		}
+		out.Flush()
 	}
 
 	params := analyzeParams{
@@ -432,36 +477,55 @@ func main() {
 		oversample:    o.oversample,
 	}
 
-	// Analyze in parallel; print the results in input order.
+	// Analyze in parallel. Tables are printed in input order; otherwise a
+	// progress indicator is shown.
 	jobs := o.jobs
 	if jobs == 0 {
 		jobs = min(runtime.NumCPU(), 8)
 	}
-	results := make([]*imageResult, len(o.images))
-	done := make([]chan struct{}, len(o.images))
+	n := len(o.images)
+	results := make([]*imageResult, n)
+	completed := make(chan int, n)
 	sem := make(chan struct{}, jobs)
 	var wg sync.WaitGroup
+	start := time.Now()
 	for i, p := range o.images {
-		done[i] = make(chan struct{})
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			sem <- struct{}{}
 			results[i] = analyzeImage(p, metas[i], o, cameras, params)
 			<-sem
-			close(done[i])
+			completed <- i
 		}()
 	}
-	var rows [][]string
-	for i := range o.images {
-		<-done[i]
-		printResult(out, results[i], o)
-		out.Flush()
-		if results[i].err == nil {
-			rows = append(rows, csvRows(results[i])...)
+	prog := newProgress(out, n)
+	if !showTables {
+		prog.start()
+	}
+	ready := make([]bool, n)
+	next := 0 // next result to print
+	for k := 1; k <= n; k++ {
+		ready[<-completed] = true
+		if showTables {
+			for ; next < n && ready[next]; next++ {
+				printResult(out, results[next], o)
+				out.Flush()
+			}
+		} else {
+			prog.update(k)
 		}
 	}
 	wg.Wait()
+	if !showTables {
+		prog.finish(time.Since(start))
+	}
+	var rows [][]string
+	for _, r := range results {
+		if r.err == nil {
+			rows = append(rows, csvRows(r)...)
+		}
+	}
 
 	if o.csvPath != "" && len(rows) > 0 {
 		header := []string{"image", "segment_idx", "channel", "mid_x", "mid_y", "signed_pos", "norm_radius",
@@ -487,15 +551,18 @@ func main() {
 		var failed []string
 		var ok []*imageResult
 		for _, r := range results {
-			if r.err != nil || len(r.segments) == 0 {
-				failed = append(failed, r.path)
-			} else {
+			switch {
+			case r.err != nil:
+				failed = append(failed, fmt.Sprintf("%s: %v", r.path, r.err))
+			case len(r.segments) == 0:
+				failed = append(failed, fmt.Sprintf("%s: no valid SFR segments detected", r.path))
+			default:
 				ok = append(ok, r)
 			}
 		}
 		if len(failed) > 0 {
 			out.Flush()
-			fatal([]string{fmt.Sprintf("no valid SFR segments in %s; no report generated", strings.Join(failed, ", "))})
+			fatal(append(failed, "no report generated"))
 		}
 		if err := os.MkdirAll(o.reportDir, 0o755); err != nil {
 			out.Flush()
@@ -507,7 +574,48 @@ func main() {
 				out.Flush()
 				fatal([]string{fmt.Sprintf("writing report: %v", err)})
 			}
-			fmt.Fprintf(out, "Wrote report %s (%d images)\n", path, len(g.images))
+			fmt.Fprintf(out, "Wrote report %s (%d %s)\n", path, len(g.images),
+				map[bool]string{true: "image", false: "images"}[len(g.images) == 1])
 		}
 	}
+}
+
+// progress shows how many images have been analyzed. On a terminal the
+// line is redrawn in place; otherwise only start and end are printed.
+type progress struct {
+	out   *bufio.Writer
+	total int
+	tty   bool
+}
+
+func newProgress(out *bufio.Writer, total int) *progress {
+	fi, err := os.Stdout.Stat()
+	return &progress{out: out, total: total, tty: err == nil && fi.Mode()&os.ModeCharDevice != 0}
+}
+
+func (p *progress) start() {
+	if p.tty {
+		p.update(0)
+	} else {
+		fmt.Fprintf(p.out, "Computing MTF of %d images...\n", p.total)
+		p.out.Flush()
+	}
+}
+
+func (p *progress) update(done int) {
+	if !p.tty {
+		return
+	}
+	const width = 30
+	filled := width * done / p.total
+	fmt.Fprintf(p.out, "\rComputing MTF [%s%s] %d/%d", strings.Repeat("#", filled), strings.Repeat(".", width-filled), done, p.total)
+	p.out.Flush()
+}
+
+func (p *progress) finish(elapsed time.Duration) {
+	if p.tty {
+		fmt.Fprintln(p.out)
+	}
+	fmt.Fprintf(p.out, "Computed MTF of %d images in %.1f s\n", p.total, elapsed.Seconds())
+	p.out.Flush()
 }
