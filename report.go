@@ -303,18 +303,14 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64) (template.HTML, error) {
 		if len(pts) == 0 {
 			continue
 		}
-		line, points, err := plotter.NewLinePoints(pts)
+		line, err := plotter.NewLine(pts)
 		if err != nil {
 			return "", err
 		}
-		col := channelColor(ch.name, c)
-		line.Color = col
+		line.Color = channelColor(ch.name, c)
 		line.Width = vg.Points(1.5)
-		points.Color = col
-		points.Shape = draw.CircleGlyph{}
-		points.Radius = vg.Points(1.5)
-		p.Add(line, points)
-		p.Legend.Add(ch.name, line, points)
+		p.Add(line)
+		p.Legend.Add(ch.name, line)
 	}
 
 	return renderSVG(p, nil)
