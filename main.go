@@ -33,6 +33,7 @@ type options struct {
 	reportDir  string
 	jobs       int
 	verbose    bool
+	fullStops  bool
 	xOrigin    string
 	xUnit      string
 	cpuProfile string
@@ -42,7 +43,7 @@ const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-hal
                 [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
                 [--csv CSV] [--cfa CFA] [--pitch PITCH] [--cameras CAMERAS]
                 [--report DIR] [--x-origin {center,left}] [--x-unit {mm,px}]
-                [--jobs JOBS] [--cpuprofile FILE] [-v]
+                [--full-stops] [--jobs JOBS] [--cpuprofile FILE] [-v]
                 images [images ...]
 `
 
@@ -85,6 +86,9 @@ options:
   --jobs JOBS           Number of images analyzed in parallel (default: number
                         of CPUs, at most 8)
   --cpuprofile FILE     Write a CPU profile (for "go tool pprof") to FILE
+  --full-stops          With --report: include only the smallest and largest
+                        f-number and the full stops (1.4, 2, 2.8, 4, 5.6, 8,
+                        11, ...) in between
   -v, --verbose         With --report: also print the per-image MTF tables
 
 Raw files (.nef, .cr2, .arw, .raf, .dng, ...) are decoded with
@@ -105,7 +109,7 @@ func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
 		xOrigin: "center", xUnit: "mm"}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--cfa", "--pitch", "--cameras", "--report", "--x-origin", "--x-unit", "--jobs", "--cpuprofile", "--verbose", "--help"}
+		"--cfa", "--pitch", "--cameras", "--report", "--x-origin", "--x-unit", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -167,11 +171,15 @@ func parseArgs(args []string) options {
 			fmt.Print(usage + help)
 			os.Exit(0)
 		}
-		if name == "--verbose" {
+		if name == "--verbose" || name == "--full-stops" {
 			if hasVal {
-				argError("argument --verbose: ignored explicit argument '" + val + "'")
+				argError("argument " + name + ": ignored explicit argument '" + val + "'")
 			}
-			o.verbose = true
+			if name == "--verbose" {
+				o.verbose = true
+			} else {
+				o.fullStops = true
+			}
 			continue
 		}
 		if !hasVal {
@@ -219,6 +227,9 @@ func parseArgs(args []string) options {
 	}
 	if len(o.images) == 0 {
 		argError("the following arguments are required: images")
+	}
+	if o.fullStops && o.reportDir == "" {
+		argError("argument --full-stops: requires --report")
 	}
 	return o
 }
@@ -542,13 +553,37 @@ func main() {
 		}
 		groups := groupResults(pending)
 		fmt.Fprintf(out, "%d %s found:\n", len(groups), map[bool]string{true: "group", false: "groups"}[len(groups) == 1])
+		keep := map[string]bool{}
 		for _, g := range groups {
-			fNums := fmt.Sprintf("f/%g", g.images[0].meta.fNumber)
-			if n := len(g.images); n > 1 {
-				fNums += fmt.Sprintf("–f/%g", g.images[n-1].meta.fNumber)
+			n := len(g.images)
+			images := map[bool]string{true: "image", false: "images"}[n == 1]
+			if !o.fullStops {
+				fNums := fmt.Sprintf("f/%g", g.images[0].meta.fNumber)
+				if n > 1 {
+					fNums += fmt.Sprintf("–f/%g", g.images[n-1].meta.fNumber)
+				}
+				fmt.Fprintf(out, "  %s: %d %s (%s)\n", g.title(), n, images, fNums)
+				continue
 			}
-			fmt.Fprintf(out, "  %s: %d %s (%s)\n", g.title(), len(g.images),
-				map[bool]string{true: "image", false: "images"}[len(g.images) == 1], fNums)
+			sel := selectFullStops(g.images)
+			fNums := make([]string, len(sel))
+			for i, r := range sel {
+				keep[r.path] = true
+				fNums[i] = fmt.Sprintf("f/%g", r.meta.fNumber)
+			}
+			fmt.Fprintf(out, "  %s: %d of %d %s (%s)\n", g.title(), len(sel), n, images, strings.Join(fNums, ", "))
+		}
+		if o.fullStops {
+			// Analyze only the selected images.
+			var images []string
+			var selMetas []imageMeta
+			for i, p := range o.images {
+				if keep[p] {
+					images = append(images, p)
+					selMetas = append(selMetas, metas[i])
+				}
+			}
+			o.images, metas = images, selMetas
 		}
 		out.Flush()
 	}

@@ -76,6 +76,7 @@ file is left as it is.
 | Option | Description |
 |---|---|
 | `--report DIR` | Write HTML reports into `DIR` |
+| `--full-stops` | With `--report`, include only the smallest and largest f-number of each lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11, ...) in between; useful for series taken in 1/3 stops |
 | `--x-origin center\|left` | Origin of the report graphs' X axis: the image center (default) or the left image edge |
 | `--x-unit mm\|px` | Unit of the report graphs' X axis: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
 | `--csv FILE` | Write the MTF data of all segments and channels as CSV |

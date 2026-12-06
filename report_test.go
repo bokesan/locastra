@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -211,5 +212,41 @@ func TestWriteFileWithBackup(t *testing.T) {
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 2 {
 		t.Errorf("directory has %d entries, want 2", len(entries))
+	}
+}
+
+func TestFullStops(t *testing.T) {
+	full := []float64{1, 1.4, 2, 2.8, 4, 5.6, 8, 11, 16, 22, 32, 45, 64}
+	for _, f := range full {
+		if !isFullStop(f) {
+			t.Errorf("isFullStop(%g) = false, want true", f)
+		}
+	}
+	notFull := []float64{1.2, 1.7, 1.8, 1.9, 2.2, 2.4, 2.5, 3.2, 3.4, 3.5, 4.5, 4.8, 5, 6.3, 6.7, 7.1, 9, 9.5, 10, 13, 14, 18, 20, 0}
+	for _, f := range notFull {
+		if isFullStop(f) {
+			t.Errorf("isFullStop(%g) = true, want false", f)
+		}
+	}
+
+	var images []*imageResult
+	for _, f := range []float64{1.9, 2, 2.2, 2.5, 2.8, 3.2, 3.5, 4, 4.5, 5, 5.6, 6.3, 7.1, 8, 9, 10, 11} {
+		images = append(images, &imageResult{meta: imageMeta{fNumber: f}})
+	}
+	var got []string
+	for _, r := range selectFullStops(images) {
+		got = append(got, fmt.Sprintf("%g", r.meta.fNumber))
+	}
+	if g, want := strings.Join(got, " "), "1.9 2 2.8 4 5.6 8 11"; g != want {
+		t.Errorf("selectFullStops = %s, want %s", g, want)
+	}
+	// Smallest and largest f-number are kept even if not full stops.
+	images = images[2:15] // f/2.2 ... f/9
+	got = nil
+	for _, r := range selectFullStops(images) {
+		got = append(got, fmt.Sprintf("%g", r.meta.fNumber))
+	}
+	if g, want := strings.Join(got, " "), "2.2 2.8 4 5.6 8 9"; g != want {
+		t.Errorf("selectFullStops = %s, want %s", g, want)
 	}
 }

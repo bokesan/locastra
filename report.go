@@ -114,6 +114,30 @@ func groupResults(results []*imageResult) []*reportGroup {
 	return groups
 }
 
+// isFullStop reports whether the f-number is a full aperture stop, i.e. a
+// power of √2 (1, 1.4, 2, 2.8, 4, 5.6, 8, 11, 16, 22, ...). Nominal
+// f-numbers are rounded (5.6 for 5.66, 11 for 11.3), so values within 1/8
+// stop of a full stop count as one.
+func isFullStop(fNumber float64) bool {
+	if fNumber <= 0 {
+		return false
+	}
+	stops := 2 * math.Log2(fNumber) // stops above f/1
+	return math.Abs(stops-math.Round(stops)) <= 1.0/8
+}
+
+// selectFullStops returns the images of the group (sorted by f-number)
+// taken at the smallest and largest f-number or at a full stop.
+func selectFullStops(images []*imageResult) []*imageResult {
+	var sel []*imageResult
+	for i, r := range images {
+		if i == 0 || i == len(images)-1 || isFullStop(r.meta.fNumber) {
+			sel = append(sel, r)
+		}
+	}
+	return sel
+}
+
 var channelColors = map[string]color.Color{
 	"R": color.RGBA{R: 0xd6, G: 0x27, B: 0x28, A: 0xff},
 	"G": color.RGBA{R: 0x2c, G: 0xa0, B: 0x2c, A: 0xff},
