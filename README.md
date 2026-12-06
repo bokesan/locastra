@@ -58,10 +58,11 @@ is written per group. Each report contains:
 
 - a summary table with the peak MTF50 per channel for each f-number,
 - one graph per f-number showing the MTF50 of the R, G, B and Y channels
-  across the image,
+  across the image; the legend gives the offsets of the R, G and B peaks
+  from the Y peak,
 - one focus-shift graph per channel, showing the MTF50 of all f-numbers.
   With a tilted target, a focus shift moves the peak of the curve
-  sideways.
+  sideways; the legend gives the peak position for each f-number.
 
 Each combination of camera, lens, focal length and f-number may occur
 only once among the input images. Otherwise no report is generated.

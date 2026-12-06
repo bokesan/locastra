@@ -271,6 +271,14 @@ func (a xAxis) format(v float64) string {
 	return fmt.Sprintf(f, v)
 }
 
+// formatDelta formats a difference of graph X positions, with sign.
+func (a xAxis) formatDelta(d float64) string {
+	if a.mmPerPx > 0 {
+		return fmt.Sprintf("%+.2f", d)
+	}
+	return fmt.Sprintf("%+.0f", d)
+}
+
 // description explains the X values for the report text.
 func (a xAxis) description() string {
 	unit := "pixels"
@@ -291,13 +299,21 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64) (template.HTML, error) {
 	ax.setup(p)
 	setupMTFAxis(p, yMax)
 	p.Add(plotter.NewGrid())
-	p.Legend.Top = false
+	// Top right: MTF curves are usually lowest toward the image edges.
+	p.Legend.Top = true
 	p.Legend.Left = false
 	p.Legend.XOffs = -vg.Points(6)
-	p.Legend.YOffs = vg.Points(6)
+	p.Legend.YOffs = -vg.Points(4)
 	p.Legend.Padding = vg.Points(3)
 	p.Legend.ThumbnailWidth = vg.Points(22)
 
+	// Peak positions of the color channels relative to the Y peak.
+	yPeak, yOK := 0.0, false
+	for c, ch := range r.channels {
+		if ch.name == "Y" {
+			yPeak, yOK = peakPosition(r, c, ax)
+		}
+	}
 	for c, ch := range r.channels {
 		pts := mtfPoints(r, c, ax)
 		if len(pts) == 0 {
@@ -310,7 +326,13 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64) (template.HTML, error) {
 		line.Color = channelColor(ch.name, c)
 		line.Width = vg.Points(1.5)
 		p.Add(line)
-		p.Legend.Add(ch.name, line)
+		label := ch.name
+		if ch.name != "Y" && yOK {
+			if x, ok := peakPosition(r, c, ax); ok {
+				label += fmt.Sprintf(": Δ %s %s", ax.formatDelta(x-yPeak), ax.unit())
+			}
+		}
+		p.Legend.Add(label, line)
 	}
 
 	return renderSVG(p, nil)
@@ -461,7 +483,11 @@ func focusShiftGraph(g *reportGroup, c int, ax xAxis, yMax float64) (template.HT
 		line.Color = apertureColor(t)
 		line.Width = vg.Points(1.3)
 		p.Add(line)
-		legend.Add(fmt.Sprintf("f/%g", r.meta.fNumber), line)
+		label := fmt.Sprintf("f/%g", r.meta.fNumber)
+		if x, ok := peakPosition(r, c, ax); ok {
+			label += fmt.Sprintf(": %s %s", ax.format(x), ax.unit())
+		}
+		legend.Add(label, line)
 	}
 	return renderSVG(p, &legend)
 }
@@ -508,11 +534,6 @@ type reportGraph struct {
 	SVG                         template.HTML
 }
 
-type peakRow struct {
-	FNumber string
-	Peaks   []string // X position of the MTF50 peak per channel
-}
-
 type reportData struct {
 	Title, Camera, Lens, Focal, Pitch, CFA, Params string
 	Channels                                       []string
@@ -520,7 +541,6 @@ type reportData struct {
 	Rows                                           []reportRow
 	Graphs                                         []reportGraph
 	FocusGraphs                                    []template.HTML
-	Peaks                                          []peakRow
 	XDescription                                   string
 }
 
@@ -574,8 +594,16 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
 <p>Peak MTF50: the highest MTF50 along the edge, in cycles/pixel. To
 suppress single outliers, it is taken from the running median of 3
 neighboring segments.</p>
+<p>The peak height (here) and the peak positions (in the graph legends)
+are estimated separately, each with a method suited to it: the running
+median keeps the full height of narrow peaks, while the parabola fit used
+for the position averages over more segments and is therefore more precise
+along the edge. Both may refer to points a few segments apart.</p>
 
 <h2>MTF50 across the image</h2>
+<p>The legends give the offset (Δ) of the R, G and B peaks from the Y
+peak (see the focus-shift graphs for how peak positions are
+determined).</p>
 {{range .Graphs}}<figure>
 {{.SVG}}
 <figcaption>{{.FNumber}} — {{.File}} ({{.Settings}}){{if .WB}}. {{.WB}}{{end}}</figcaption>
@@ -586,19 +614,13 @@ neighboring segments.</p>
 <p>MTF50 of each channel for all apertures. The test target is tilted
 (usually the left end of the edge is closest to the camera), so a focus
 shift when stopping down moves the peak along the X axis.</p>
+<p>The legends give the position of each curve's peak, in
+{{.XDescription}}. It is the vertex of a parabola fitted to the segments
+within ±500 px of the highest value of a ±250 px moving average.</p>
 {{range .FocusGraphs}}<figure>
 {{.}}
 </figure>
 {{end}}
-<table>
-<thead><tr><th>Aperture</th>{{range .Channels}}<th class="num">Peak X {{.}}</th>{{end}}</tr></thead>
-<tbody>
-{{range .Peaks}}<tr><td>{{.FNumber}}</td>{{range .Peaks}}<td class="num">{{.}}</td>{{end}}</tr>
-{{end}}</tbody>
-</table>
-<p>Peak X: position of the MTF50 maximum, in {{.XDescription}}. It is the
-vertex of a parabola fitted to the segments within ±500 px of the highest
-value of a ±250 px moving average.</p>
 </body>
 </html>
 `))
@@ -731,17 +753,6 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 			return "", "", false, err
 		}
 		d.FocusGraphs = append(d.FocusGraphs, svg)
-	}
-	for _, r := range g.images {
-		row := peakRow{FNumber: fmt.Sprintf("f/%g", r.meta.fNumber)}
-		for c := range r.channels {
-			if x, ok := peakPosition(r, c, ax); ok {
-				row.Peaks = append(row.Peaks, ax.format(x))
-			} else {
-				row.Peaks = append(row.Peaks, "–")
-			}
-		}
-		d.Peaks = append(d.Peaks, row)
 	}
 	d.XDescription = ax.description()
 
