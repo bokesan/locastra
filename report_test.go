@@ -272,3 +272,11 @@ func TestRobustMax(t *testing.T) {
 		t.Errorf("robustMax(nil) = %g, want NaN", got)
 	}
 }
+
+func TestNoNegativeZero(t *testing.T) {
+	for in, want := range map[string]string{"-0.00": "0.00", "+0.00": "0.00", "-0": "0", "+0": "0", "-0.01": "-0.01", "+12": "+12", "0.50": "0.50"} {
+		if got := noNegativeZero(in); got != want {
+			t.Errorf("noNegativeZero(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

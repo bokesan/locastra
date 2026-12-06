@@ -268,15 +268,32 @@ func (a xAxis) format(v float64) string {
 	if a.center {
 		f = "%+" + f[1:]
 	}
-	return fmt.Sprintf(f, v)
+	return noNegativeZero(fmt.Sprintf(f, v))
+}
+
+// noNegativeZero turns a formatted zero such as "-0.00" or "+0" into an
+// unsigned zero.
+func noNegativeZero(s string) string {
+	if strings.Trim(s, "+-0.") == "" {
+		return strings.TrimLeft(s, "+-")
+	}
+	return s
 }
 
 // formatDelta formats a difference of graph X positions, with sign.
 func (a xAxis) formatDelta(d float64) string {
 	if a.mmPerPx > 0 {
-		return fmt.Sprintf("%+.2f", d)
+		return noNegativeZero(fmt.Sprintf("%+.2f", d))
 	}
-	return fmt.Sprintf("%+.0f", d)
+	return noNegativeZero(fmt.Sprintf("%+.0f", d))
+}
+
+// origin describes the origin of the X values.
+func (a xAxis) origin() string {
+	if a.center {
+		return "relative to the image center"
+	}
+	return "from the left image edge"
 }
 
 // description explains the X values for the report text.
@@ -285,10 +302,7 @@ func (a xAxis) description() string {
 	if a.mmPerPx > 0 {
 		unit = "millimeters on the sensor"
 	}
-	if a.center {
-		return unit + ", relative to the image center"
-	}
-	return unit + ", from the left image edge"
+	return unit + ", " + a.origin()
 }
 
 // mtfGraph renders the MTF50 of each channel over the X position as SVG.
@@ -602,8 +616,9 @@ along the edge. Both may refer to points a few segments apart.</p>
 
 <h2>MTF50 across the image</h2>
 <p>The legends give the offset (Δ) of the R, G and B peaks from the Y
-peak (see the focus-shift graphs for how peak positions are
-determined).</p>
+peak. Since the target is tilted, a peak's position corresponds to a focus
+distance, so these offsets show axial (longitudinal) chromatic aberration.
+See the focus-shift graphs for how peak positions are determined.</p>
 {{range .Graphs}}<figure>
 {{.SVG}}
 <figcaption>{{.FNumber}} — {{.File}} ({{.Settings}}){{if .WB}}. {{.WB}}{{end}}</figcaption>

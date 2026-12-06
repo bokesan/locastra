@@ -41,11 +41,18 @@ The images must be raw files that dcraw can decode (`.nef`, `.cr2`,
 taken in landscape orientation. Each image should show one
 near-horizontal edge (within ±25°).
 
-Analyze a single image and print the MTF50 per segment and channel:
+Analyze images and print a text report:
 
 ```sh
-locastra --cameras cameras.json shot.NEF
+locastra --cameras cameras.json *.NEF
 ```
+
+Like the HTML reports (see below), the text report groups the images by
+camera, lens and focal length. For each group it lists, per f-number, the
+peak MTF50 of each channel, the axial chromatic aberration (offsets of the
+R, G and B peaks from the Y peak along the tilted edge) and the focus
+shift (peak positions). `-v` additionally prints the MTF50 of every edge
+segment.
 
 Create HTML reports for a series of shots:
 
@@ -77,15 +84,15 @@ file is left as it is.
 | Option | Description |
 |---|---|
 | `--report DIR` | Write HTML reports into `DIR` |
-| `--full-stops` | With `--report`, include only the smallest and largest f-number of each lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11, ...) in between; useful for series taken in 1/3 stops |
-| `--x-origin center\|left` | Origin of the report graphs' X axis: the image center (default) or the left image edge |
-| `--x-unit mm\|px` | Unit of the report graphs' X axis: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
+| `--full-stops` | Include only the smallest and largest f-number of each lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11, ...) in between; useful for series taken in 1/3 stops |
+| `--x-origin center\|left` | Origin of X positions (graphs and peak positions): the image center (default) or the left image edge |
+| `--x-unit mm\|px` | Unit of X positions: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
 | `--csv FILE` | Write the MTF data of all segments and channels as CSV |
 | `--cameras FILE` | Camera configuration file (default: see [Camera configuration](#camera-configuration)) |
 | `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or dcraw) |
 | `--pitch UM` | Pixel pitch in micrometers; adds lp/mm values (default: from the camera configuration or the EXIF focal plane resolution) |
 | `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8) |
-| `-v`, `--verbose` | With `--report`, also print the per-image MTF tables |
+| `-v`, `--verbose` | Also print the MTF50 of every edge segment |
 | `--seg-len PX` | Length of the edge segments (default: 200) |
 | `--step PX` | Distance between segment starts (default: 50). Smaller steps give denser, smoother-looking curves, but no additional precision: overlapping segments share most of their pixels |
 | `--roi-half-h PX` | Half-height of the analyzed region across the edge (default: 32) |

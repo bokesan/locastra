@@ -78,18 +78,18 @@ options:
   --report DIR          Write HTML reports into DIR: one per camera, lens and
                         focal length, with one graph per f-number
   --x-origin {center,left}
-                        Origin of the report graphs' X axis: the image center
-                        (default) or the left image edge
-  --x-unit {mm,px}      Unit of the report graphs' X axis: millimeters on the
-                        sensor (default; pixels if the pixel pitch is unknown)
-                        or pixels
+                        Origin of X positions (graphs, peak positions): the
+                        image center (default) or the left image edge
+  --x-unit {mm,px}      Unit of X positions: millimeters on the sensor
+                        (default; pixels if the pixel pitch is unknown) or
+                        pixels
   --jobs JOBS           Number of images analyzed in parallel (default: number
                         of CPUs, at most 8)
   --cpuprofile FILE     Write a CPU profile (for "go tool pprof") to FILE
-  --full-stops          With --report: include only the smallest and largest
-                        f-number and the full stops (1.4, 2, 2.8, 4, 5.6, 8,
-                        11, ...) in between
-  -v, --verbose         With --report: also print the per-image MTF tables
+  --full-stops          Include only the smallest and largest f-number of each
+                        lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11,
+                        ...) in between
+  -v, --verbose         Also print the MTF50 of every edge segment
 
 Raw files (.nef, .cr2, .arw, .raf, .dng, ...) are decoded with
 "dcraw -c -4 -D -t 0" and analyzed per CFA color channel and for all
@@ -227,9 +227,6 @@ func parseArgs(args []string) options {
 	}
 	if len(o.images) == 0 {
 		argError("the following arguments are required: images")
-	}
-	if o.fullStops && o.reportDir == "" {
-		argError("argument --full-stops: requires --report")
 	}
 	return o
 }
@@ -515,7 +512,7 @@ func main() {
 	reportMode := o.reportDir != ""
 	// In report mode the per-image tables are only shown with --verbose;
 	// otherwise the console just shows the progress.
-	showTables := !reportMode || o.verbose
+	showTables := o.verbose
 	if reportMode {
 		if cfgPath != "" {
 			fmt.Fprintf(out, "Camera config: %s\n", cfgPath)
@@ -546,47 +543,53 @@ func main() {
 		out.Flush()
 		fatal(problems)
 	}
+	// Group the images (camera, lens, focal length); with --full-stops,
+	// select the images to analyze.
+	pending := make([]*imageResult, len(o.images))
+	for i := range o.images {
+		pending[i] = &imageResult{path: o.images[i], meta: metas[i]}
+	}
+	groups := groupResults(pending)
 	if reportMode {
-		pending := make([]*imageResult, len(o.images))
-		for i := range o.images {
-			pending[i] = &imageResult{path: o.images[i], meta: metas[i]}
-		}
-		groups := groupResults(pending)
 		fmt.Fprintf(out, "%d %s found:\n", len(groups), map[bool]string{true: "group", false: "groups"}[len(groups) == 1])
-		keep := map[string]bool{}
-		for _, g := range groups {
-			n := len(g.images)
-			images := map[bool]string{true: "image", false: "images"}[n == 1]
-			if !o.fullStops {
+	}
+	keep := map[string]bool{}
+	for _, g := range groups {
+		n := len(g.images)
+		images := map[bool]string{true: "image", false: "images"}[n == 1]
+		if !o.fullStops {
+			if reportMode {
 				fNums := fmt.Sprintf("f/%g", g.images[0].meta.fNumber)
 				if n > 1 {
 					fNums += fmt.Sprintf("–f/%g", g.images[n-1].meta.fNumber)
 				}
 				fmt.Fprintf(out, "  %s: %d %s (%s)\n", g.title(), n, images, fNums)
-				continue
 			}
-			sel := selectFullStops(g.images)
-			fNums := make([]string, len(sel))
-			for i, r := range sel {
-				keep[r.path] = true
-				fNums[i] = fmt.Sprintf("f/%g", r.meta.fNumber)
-			}
+			continue
+		}
+		sel := selectFullStops(g.images)
+		fNums := make([]string, len(sel))
+		for i, r := range sel {
+			keep[r.path] = true
+			fNums[i] = fmt.Sprintf("f/%g", r.meta.fNumber)
+		}
+		if reportMode {
 			fmt.Fprintf(out, "  %s: %d of %d %s (%s)\n", g.title(), len(sel), n, images, strings.Join(fNums, ", "))
 		}
-		if o.fullStops {
-			// Analyze only the selected images.
-			var images []string
-			var selMetas []imageMeta
-			for i, p := range o.images {
-				if keep[p] {
-					images = append(images, p)
-					selMetas = append(selMetas, metas[i])
-				}
-			}
-			o.images, metas = images, selMetas
-		}
-		out.Flush()
 	}
+	if o.fullStops {
+		// Analyze only the selected images.
+		var images []string
+		var selMetas []imageMeta
+		for i, p := range o.images {
+			if keep[p] {
+				images = append(images, p)
+				selMetas = append(selMetas, metas[i])
+			}
+		}
+		o.images, metas = images, selMetas
+	}
+	out.Flush()
 
 	params := analyzeParams{
 		maxAngleDeg:   o.maxAngle,
@@ -619,10 +622,17 @@ func main() {
 			completed <- i
 		}()
 	}
-	prog := newProgress(out, n)
-	if !showTables {
-		prog.start()
+	// Progress: in report mode on stdout; otherwise stdout carries the text
+	// report, so progress goes to stderr, and only on a terminal.
+	var prog *progress
+	switch {
+	case showTables:
+	case reportMode:
+		prog = newProgress(out, os.Stdout, n, true)
+	default:
+		prog = newProgress(bufio.NewWriter(os.Stderr), os.Stderr, n, false)
 	}
+	prog.start()
 	ready := make([]bool, n)
 	next := 0 // next result to print
 	for k := 1; k <= n; k++ {
@@ -637,8 +647,19 @@ func main() {
 		}
 	}
 	wg.Wait()
-	if !showTables {
-		prog.finish(time.Since(start))
+	prog.finish(time.Since(start))
+	if !reportMode {
+		// Text report.
+		for _, r := range results {
+			if r.err != nil && !showTables {
+				fmt.Fprintf(os.Stderr, "Error loading %s: %v\n", r.path, r.err)
+			}
+		}
+		if showTables {
+			fmt.Fprintln(out)
+		}
+		printTextReport(out, groupResults(results), reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm"})
+		out.Flush()
 	}
 	var rows [][]string
 	for _, r := range results {
@@ -711,19 +732,27 @@ func main() {
 }
 
 // progress shows how many images have been analyzed. On a terminal the
-// line is redrawn in place; otherwise only start and end are printed.
+// line is redrawn in place; otherwise only start and end are printed, or
+// nothing at all unless alwaysShow is set. A nil *progress does nothing.
 type progress struct {
 	out   *bufio.Writer
 	total int
 	tty   bool
 }
 
-func newProgress(out *bufio.Writer, total int) *progress {
-	fi, err := os.Stdout.Stat()
-	return &progress{out: out, total: total, tty: err == nil && fi.Mode()&os.ModeCharDevice != 0}
+func newProgress(out *bufio.Writer, f *os.File, total int, alwaysShow bool) *progress {
+	fi, err := f.Stat()
+	tty := err == nil && fi.Mode()&os.ModeCharDevice != 0
+	if !tty && !alwaysShow {
+		return nil
+	}
+	return &progress{out: out, total: total, tty: tty}
 }
 
 func (p *progress) start() {
+	if p == nil {
+		return
+	}
 	if p.tty {
 		p.update(0)
 	} else {
@@ -733,7 +762,7 @@ func (p *progress) start() {
 }
 
 func (p *progress) update(done int) {
-	if !p.tty {
+	if p == nil || !p.tty {
 		return
 	}
 	const width = 30
@@ -743,6 +772,9 @@ func (p *progress) update(done int) {
 }
 
 func (p *progress) finish(elapsed time.Duration) {
+	if p == nil {
+		return
+	}
 	if p.tty {
 		fmt.Fprintln(p.out)
 	}
