@@ -16,12 +16,32 @@ The name is a play on LoCA, longitudinal chromatic aberration, and the
 moth of the same name. The executable is called `locastra`.
 
 LoCAstra measures the **sagittal MTF only**. The edge runs horizontally
-through the image center, i.e. along the image radius, so the measured
+through the image center, i.e., along the image radius, so the measured
 contrast is that of detail oriented radially (sagittal). The tangential
 (meridional) MTF, which often differs considerably toward the image
 edges, is not measured. This holds as long as the edge passes close to
 the image center; an edge far above or below it is not radial, and the
 measurement then mixes sagittal and tangential components.
+
+Also, the whole approach relies on the assumption that the
+lens has a completely flat (sagittal) field. That is **never** the case
+for real lenses. Many lenses even exhibit a mustache-curved field, 
+and in that case, the resulting plots may even have multiple peaks.
+This is often visible in the plots when the aperture is stopped
+further down, for example at f/11.
+
+## Acknowledgements
+
+I've used a previous version of this program written in Haskell since 2016.
+Many sources were used when writing that original program:
+Among others, the ISO 12233 standard, MTF articles on the Lensrentals blog,
+Frans van den Bergh's blog posts about MTF mapper,
+and the dpreview "Science and Technology" forum.
+
+As far as I can tell, the original idea to plot many segments of one large edge
+separately for each raw channel to visualize axial CA was mine.
+
+This much more refined Go implementation was written using extensive help from Claude Code.
 
 ## Requirements
 
