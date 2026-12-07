@@ -182,7 +182,7 @@ type xAxis struct {
 // newXAxis returns the X axis for images like r. Millimeters fall back to
 // pixels if the pixel pitch is unknown.
 func newXAxis(o reportOptions, r *imageResult) xAxis {
-	a := xAxis{center: o.xCenter, width: float64(r.src.data.w)}
+	a := xAxis{center: o.xCenter, width: float64(r.src.width)}
 	if o.xMM && r.src.pixelPitch > 0 {
 		a.mmPerPx = r.src.pixelPitch / 1000
 	}

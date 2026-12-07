@@ -1,6 +1,10 @@
 package main
 
-import "math"
+import (
+	"encoding/binary"
+	"image"
+	"math"
+)
 
 // White balancing of undemosaiced CFA data for the all-pixel ("Y") SFR.
 //
@@ -61,7 +65,7 @@ func (h *histogram) percentile(q float64) float64 {
 // histogram percentiles to the reference color's. It returns the reference
 // color, the maps, and a pixelValue that applies them; the image itself is
 // not modified.
-func whiteBalance(data *grayImage, cfa *cfaPattern) (byte, []wbMap, pixelValue) {
+func whiteBalance(data *image.Gray16, cfa *cfaPattern) (byte, []wbMap, pixelValue) {
 	chans := cfa.channels()
 	colorIdx := map[byte]int{}
 	for i, ch := range chans {
@@ -75,13 +79,14 @@ func whiteBalance(data *grayImage, cfa *cfaPattern) (byte, []wbMap, pixelValue) 
 	for i := range hists {
 		hists[i] = &histogram{}
 	}
-	for y := 0; y < data.h; y++ {
-		line := data.pix[y*data.w : (y+1)*data.w]
+	w, ht := data.Rect.Dx(), data.Rect.Dy()
+	for y := 0; y < ht; y++ {
+		line := data.Pix[data.PixOffset(0, y) : data.PixOffset(0, y)+2*w]
 		prow := cfa.rows[y%rows]
-		for x0 := 0; x0 < cols && x0 < data.w; x0++ {
+		for x0 := 0; x0 < cols && x0 < w; x0++ {
 			h := hists[colorIdx[prow[x0]]]
-			for x := x0; x < len(line); x += cols {
-				h.add(line[x])
+			for i := 2 * x0; i < len(line); i += 2 * cols {
+				h.add(binary.BigEndian.Uint16(line[i:]))
 			}
 		}
 	}
@@ -118,11 +123,11 @@ func whiteBalance(data *grayImage, cfa *cfaPattern) (byte, []wbMap, pixelValue) 
 			cells[y][x] = byColor[r[x]]
 		}
 	}
-	value := func(x, y int, v float32) float32 {
+	value := func(x, y int, v uint16) float32 {
 		if m := cells[y%rows][x%cols]; m != nil {
 			return float32(m.gain*float64(v) + m.offset)
 		}
-		return v
+		return float32(v)
 	}
 	return ref, maps, value
 }

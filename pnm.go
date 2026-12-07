@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"math"
 	"strconv"
@@ -111,10 +112,10 @@ func scaleSample(v, maxval, outMax int) int {
 	return int(math.RoundToEven(float64(float64(v)/float64(maxval)) * float64(outMax)))
 }
 
-// loadPNM decodes a netpbm file into 16-bit grayscale the way
+// loadPNM decodes a netpbm file into a 16-bit grayscale image the way
 // load_grayscale_array does after Image.open: "1" images become 0/1,
 // "L"/"I" keep their values, and "RGB" is converted with Pillow's L.
-func loadPNM(r *bufio.Reader) (*grayImage, error) {
+func loadPNM(r *bufio.Reader) (*image.Gray16, error) {
 	h := pnmHeaderReader{r}
 	magic := h.readMagic()
 	modes := map[string]string{"P1": "1", "P2": "L", "P3": "RGB", "P4": "1", "P5": "L", "P6": "RGB"}
@@ -134,7 +135,8 @@ func loadPNM(r *bufio.Reader) (*grayImage, error) {
 		return nil, fmt.Errorf("invalid image size %dx%d", w, ht)
 	}
 	plain := magic == "P1" || magic == "P2" || magic == "P3"
-	g := &grayImage{w: w, h: ht, pix: make([]uint16, w*ht)}
+	g := image.NewGray16(image.Rect(0, 0, w, ht))
+	set := func(i int, v uint16) { binary.BigEndian.PutUint16(g.Pix[2*i:], v) }
 	n := w * ht
 
 	switch mode {
@@ -153,9 +155,9 @@ func loadPNM(r *bufio.Reader) (*grayImage, error) {
 			for i := 0; i < n; i++ {
 				switch digits[i] {
 				case '0':
-					g.pix[i] = 1
+					set(i, 1)
 				case '1':
-					g.pix[i] = 0
+					set(i, 0)
 				default:
 					return nil, fmt.Errorf("Invalid token for this mode: %c", digits[i])
 				}
@@ -170,7 +172,7 @@ func loadPNM(r *bufio.Reader) (*grayImage, error) {
 		for y := 0; y < ht; y++ {
 			for x := 0; x < w; x++ {
 				bit := buf[y*rowBytes+x/8] >> (7 - uint(x%8)) & 1
-				g.pix[y*w+x] = uint16(1 - bit)
+				set(y*w+x, uint16(1-bit))
 			}
 		}
 		return g, nil
@@ -193,27 +195,23 @@ func loadPNM(r *bufio.Reader) (*grayImage, error) {
 		outMax = 65535 // Pillow mode "I"
 	}
 
-	// Fast path for the common case (and dcraw -4 -D output): binary 8- or
-	// 16-bit grayscale stored without rescaling.
+	// Fast paths for binary grayscale stored without rescaling. 16-bit data
+	// (dcraw -4 -D output) has exactly the layout of image.Gray16.Pix and is
+	// read in one pass.
 	if !plain && bands == 1 && maxval == outMax {
-		bpc := 1
-		if maxval >= 256 {
-			bpc = 2
+		if maxval == 65535 {
+			if _, err := io.ReadFull(r, g.Pix); err != nil {
+				return nil, errTruncated
+			}
+			return g, nil
 		}
-		row := make([]byte, w*bpc)
+		row := make([]byte, w)
 		for y := 0; y < ht; y++ {
 			if _, err := io.ReadFull(r, row); err != nil {
 				return nil, errTruncated
 			}
-			dst := g.pix[y*w : (y+1)*w]
-			if bpc == 2 {
-				for x := range dst {
-					dst[x] = binary.BigEndian.Uint16(row[2*x:])
-				}
-			} else {
-				for x := range dst {
-					dst[x] = uint16(row[x])
-				}
+			for x, v := range row {
+				set(y*w+x, uint16(v))
 			}
 		}
 		return g, nil
@@ -268,12 +266,12 @@ func loadPNM(r *bufio.Reader) (*grayImage, error) {
 
 	if bands == 1 {
 		for i, v := range samples {
-			g.pix[i] = uint16(v)
+			set(i, uint16(v))
 		}
 	} else {
 		for i := 0; i < n; i++ {
 			r, gg, b := uint32(samples[3*i]), uint32(samples[3*i+1]), uint32(samples[3*i+2])
-			g.pix[i] = uint16((r*19595 + gg*38470 + b*7471 + 0x8000) >> 16)
+			set(i, uint16((r*19595+gg*38470+b*7471+0x8000)>>16))
 		}
 	}
 	return g, nil

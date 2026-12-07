@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"math"
 	"sort"
 )
@@ -17,7 +18,7 @@ type pixelFilter func(x, y int) bool
 // pixelValue maps the raw value v of the pixel at (x, y) to the value used
 // for the edge profile (e.g. white balancing). A nil pixelValue uses the
 // raw values.
-type pixelValue func(x, y int, v float32) float32
+type pixelValue func(x, y int, v uint16) float32
 
 // channel is a subset of the pixels (e.g. one CFA color) whose SFR is
 // computed separately. An unnamed channel with a nil filter stands for the
@@ -49,8 +50,8 @@ func pyRound(v float64) int { return int(math.RoundToEven(v)) }
 // sampling only the pixels accepted by include (all pixels if nil), with
 // values mapped by value (raw values if nil).
 // See compute_iso12233_sfr in sfr_falloff.py.
-func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, oversample int, include pixelFilter, value pixelValue) *sfrResult {
-	h, w := data.h, data.w
+func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, oversample int, include pixelFilter, value pixelValue) *sfrResult {
+	h, w := data.Rect.Dy(), data.Rect.Dx()
 	x1, y1 := p1[0], p1[1]
 	x2, y2 := p2[0], p2[1]
 	if x2 <= x1+10 {
@@ -80,9 +81,10 @@ func computeISO12233SFR(data *grayImage, p1, p2 [2]float64, roiHalfHeight, overs
 			}
 			dist := float64((float64(yy) - (float64(m*float64(xx)) + c)) * cosTheta)
 			if math.Abs(dist) <= roi {
-				v := data.at(xx, yy)
+				raw := gray16(data, xx, yy)
+				v := float32(raw)
 				if value != nil {
-					v = value(xx, yy, v)
+					v = value(xx, yy, raw)
 				}
 				dVals = append(dVals, dist)
 				pVals = append(pVals, v)
@@ -260,8 +262,8 @@ type analyzeParams struct {
 // analyzeEdgeFalloff mirrors analyze_edge_falloff in sfr_falloff.py. Edge
 // detection and tracking use all pixels; the SFR of each segment is computed
 // once per channel. A segment is reported if at least one channel succeeds.
-func analyzeEdgeFalloff(data *grayImage, p analyzeParams, channels []channel) []segment {
-	origH, origW := data.h, data.w
+func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel) []segment {
+	origH, origW := data.Rect.Dy(), data.Rect.Dx()
 	if origH < 50 || origW < 50 {
 		return nil
 	}
@@ -273,7 +275,7 @@ func analyzeEdgeFalloff(data *grayImage, p analyzeParams, channels []channel) []
 	small := make([]float32, h*w)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
-			small[y*w+x] = data.at(x*stride, y*stride)
+			small[y*w+x] = grayAt(data, x*stride, y*stride)
 		}
 	}
 
@@ -438,7 +440,7 @@ func analyzeEdgeFalloff(data *grayImage, p analyzeParams, channels []channel) []
 		}
 		strip := make([]float32, y1-y0)
 		for i := range strip {
-			strip[i] = data.at(ix, y0+i)
+			strip[i] = grayAt(data, ix, y0+i)
 		}
 		grad := convolveSame32(strip, derivKernel)
 		for i := range grad {

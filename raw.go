@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"os/exec"
@@ -227,7 +228,7 @@ func dcrawIdentify(path string) (*rawMetadata, error) {
 // dcrawDecode decodes the raw sensor data, undemosaiced and unscaled, by
 // streaming `dcraw -c -4 -D -t 0` into the PGM reader. "-t 0" keeps the
 // sensor orientation so that the CFA pattern applies to image coordinates.
-func dcrawDecode(path string) (*grayImage, error) {
+func dcrawDecode(path string) (*image.Gray16, error) {
 	cmd := exec.Command("dcraw", "-c", "-4", "-D", "-t", "0", path)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -265,7 +266,9 @@ func dcrawError(err error) error {
 
 // imageSource is a decoded raw image plus what is known about its sensor.
 type imageSource struct {
-	data        *grayImage
+	data        *image.Gray16 // released after the analysis
+	width       int
+	height      int
 	cfa         *cfaPattern
 	cfaOrigin   string  // where the CFA pattern came from
 	pixelPitch  float64 // micrometers; 0 if unknown
@@ -322,5 +325,6 @@ func loadImageSource(path string, o options, cfgs []cameraConfig) (*imageSource,
 	if src.data, err = dcrawDecode(path); err != nil {
 		return nil, err
 	}
+	src.width, src.height = src.data.Rect.Dx(), src.data.Rect.Dy()
 	return src, nil
 }

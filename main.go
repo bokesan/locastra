@@ -341,7 +341,7 @@ func analyzeImage(path string, meta imageMeta, o options, cameras []cameraConfig
 	r.channels = append(src.cfa.channels(), channel{name: "Y", value: balance})
 	r.segments = analyzeEdgeFalloff(src.data, params, r.channels)
 	// Keep only the image size; release the pixel data.
-	r.src.data = &grayImage{w: src.data.w, h: src.data.h}
+	r.src.data = nil
 	for i := range r.channels {
 		r.channels[i].include, r.channels[i].value = nil, nil
 	}
