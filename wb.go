@@ -36,7 +36,8 @@ func (h *histogram) add(v uint16) {
 	h.n++
 }
 
-// percentile returns the q-th percentile (numpy "linear" method).
+// percentile returns the q-th percentile (0 <= q <= 100), interpolating
+// linearly between the two nearest ranks.
 func (h *histogram) percentile(q float64) float64 {
 	if h.n == 0 {
 		return math.NaN()

@@ -3,7 +3,6 @@ package main
 import (
 	"image"
 	"math"
-	"sort"
 )
 
 type sfrResult struct {
@@ -39,17 +38,16 @@ type segment struct {
 	sfr []*sfrResult
 }
 
-// floorInt / ceilInt mirror Python's int(np.floor(v)) / int(np.ceil(v)).
+// floorInt / ceilInt return floor(v) / ceil(v) as an int.
 func floorInt(v float64) int { return int(math.Floor(v)) }
 func ceilInt(v float64) int  { return int(math.Ceil(v)) }
 
-// pyRound mirrors Python's round(v) (half to even) returning an int.
-func pyRound(v float64) int { return int(math.RoundToEven(v)) }
+// roundHalfEven rounds v to the nearest int, ties to even.
+func roundHalfEven(v float64) int { return int(math.RoundToEven(v)) }
 
 // computeISO12233SFR computes the ISO 12233 SFR for the edge segment p1-p2,
 // sampling only the pixels accepted by include (all pixels if nil), with
 // values mapped by value (raw values if nil).
-// See compute_iso12233_sfr in sfr_falloff.py.
 func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, oversample int, include pixelFilter, value pixelValue) *sfrResult {
 	h, w := data.Rect.Dy(), data.Rect.Dx()
 	x1, y1 := p1[0], p1[1]
@@ -60,8 +58,8 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 	roi := float64(roiHalfHeight)
 
 	m := (y2 - y1) / (x2 - x1)
-	c := y1 - float64(m*x1)
-	cosTheta := 1.0 / math.Sqrt(1.0+float64(m*m))
+	c := y1 - m*x1
+	cosTheta := 1 / math.Sqrt(1+m*m)
 
 	ixMin := max(0, floorInt(x1))
 	ixMax := min(w-1, ceilInt(x2))
@@ -79,7 +77,7 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 			if include != nil && !include(xx, yy) {
 				continue
 			}
-			dist := float64((float64(yy) - (float64(m*float64(xx)) + c)) * cosTheta)
+			dist := (float64(yy) - (m*float64(xx) + c)) * cosTheta
 			if math.Abs(dist) <= roi {
 				raw := gray16(data, xx, yy)
 				v := float32(raw)
@@ -112,14 +110,13 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 		}
 	}
 
-	// 1. Bin into oversampled ESF.
+	// 1. Bin into oversampled ESF. The bins are the half-open intervals of
+	// width 1/oversample covering [-roi, roi).
 	nBins := 2 * roiHalfHeight * oversample
-	binEdges := linspace(-roi, roi, nBins+1)
 	sums := make([]float64, nBins)
 	counts := make([]int, nBins)
 	for i, d := range dVals {
-		// np.digitize(d, edges) - 1 == searchsorted(edges, d, 'right') - 1
-		idx := sort.Search(len(binEdges), func(k int) bool { return binEdges[k] > d }) - 1
+		idx := floorInt((d + roi) * float64(oversample))
 		if idx >= 0 && idx < nBins {
 			sums[idx] += float64(pVals[i])
 			counts[idx]++
@@ -189,7 +186,7 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 	for i := range lsfWin {
 		lsfWin[i] = lsfCentered[i] * window[i]
 	}
-	if pairwiseSum64(lsfWin) <= 1e-9 {
+	if sum64(lsfWin) <= 1e-9 {
 		return nil
 	}
 
@@ -198,18 +195,18 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 	nOut := nFFT/2 + 1
 	fftMag := rfftMag(lsfWin, nFFT, nOut)
 	d := 1.0 / float64(oversample)
-	val := 1.0 / float64(float64(nFFT)*d)
+	val := 1 / (float64(nFFT) * d)
 	freqs := make([]float64, 0, nOut)
 	mtf := make([]float64, 0, nOut)
 	for k := 0; k < nOut; k++ {
-		f := float64(float64(k) * val)
+		f := float64(k) * val
 		if f <= 1.0 {
 			freqs = append(freqs, f)
 			mtf = append(mtf, fftMag[k]/fftMag[0])
 		}
 	}
 	for i, f := range freqs {
-		arg2 := float64(float64(2.0*pi)*f) / float64(oversample)
+		arg2 := 2 * math.Pi * f / float64(oversample)
 		corr := 1.0
 		if arg2 > 1e-6 {
 			corr = arg2 / math.Sin(arg2)
@@ -238,7 +235,7 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 		if math.Abs(m0-m1) < 1e-9 {
 			return f0
 		}
-		return f0 + float64((target-m0)*(f1-f0))/(m1-m0)
+		return f0 + (target-m0)*(f1-f0)/(m1-m0)
 	}
 
 	return &sfrResult{
@@ -259,7 +256,7 @@ type analyzeParams struct {
 	oversample    int
 }
 
-// analyzeEdgeFalloff mirrors analyze_edge_falloff in sfr_falloff.py. Edge
+// analyzeEdgeFalloff detects and tracks edges and computes their SFR. Edge
 // detection and tracking use all pixels; the SFR of each segment is computed
 // once per channel. A segment is reported if at least one channel succeeds.
 func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel) []segment {
@@ -279,7 +276,7 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 		}
 	}
 
-	kernelX := []float32{1.0 / float32(10.0), 2.0 / float32(10.0), 3.0 / float32(10.0), 2.0 / float32(10.0), 1.0 / float32(10.0)}
+	kernelX := []float32{0.1, 0.2, 0.3, 0.2, 0.1}
 	smoothed := make([]float32, h*w)
 	for y := 0; y < h; y++ {
 		copy(smoothed[y*w:(y+1)*w], convolveSame32(small[y*w:(y+1)*w], kernelX))
@@ -308,7 +305,7 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 		}
 	}
 
-	dynamicRange := percentile32(small, 99.5) - percentile32(small, 0.5)
+	dynamicRange := percentile(small, 99.5) - percentile(small, 0.5)
 	if dynamicRange <= 0 {
 		return nil
 	}
@@ -322,8 +319,8 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 		return nil
 	}
 
-	edgeThresh := dynamicRange * float32(0.10)
-	if p75 := percentile32(positive, 75); p75 > edgeThresh {
+	edgeThresh := dynamicRange * 0.10
+	if p75 := percentile(positive, 75); p75 > edgeThresh {
 		edgeThresh = p75
 	}
 	var xs, ys []int
@@ -343,10 +340,10 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 
 	cx, cy := float64(w)/2.0, float64(h)/2.0
 	degs := linspace(-p.maxAngleDeg, p.maxAngleDeg, 251)
-	d2r := pi / 180.0
+	d2r := math.Pi / 180
 	slopes := make([]float64, len(degs))
 	for i, a := range degs {
-		slopes[i] = math.Tan(float64(a * d2r))
+		slopes[i] = math.Tan(a * d2r)
 	}
 
 	accumulator := make([]float64, len(slopes)*h)
@@ -354,9 +351,9 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 		row := accumulator[a*h : (a+1)*h]
 		for n := range xs {
 			dx := float64(xs[n]) - cx
-			y0 := float64(ys[n]) - float64(dx*s)
-			bin := int32(math.RoundToEven(y0))
-			if bin >= 0 && int(bin) < h {
+			y0 := float64(ys[n]) - dx*s
+			bin := roundHalfEven(y0)
+			if bin >= 0 && bin < h {
 				row[bin] += float64(weights[n])
 			}
 		}
@@ -369,7 +366,7 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 	for a := range slopes {
 		for y := 0; y < h; y++ {
 			t := math.Abs(float64(y)-cy) / hHalf
-			penalty := 1.0 + float64(3.0*float64(t*t))
+			penalty := 1 + 3*t*t
 			score := accumulator[a*h+y] / penalty
 			if first || score > bestScore {
 				bestScore, bestA, bestY0, first = score, a, y, false
@@ -377,12 +374,12 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 		}
 	}
 	mCoarse := slopes[bestA]
-	cCoarse := float64(bestY0) - float64(mCoarse*cx)
+	cCoarse := float64(bestY0) - mCoarse*cx
 
 	// --- PHASE 2: ENDPOINT DETECTION & TRIMMING ---
 	colStrength := make([]float32, w)
 	for x := 0; x < w; x++ {
-		yc := int(math.RoundToEven(float64(mCoarse*float64(x)) + cCoarse))
+		yc := roundHalfEven(mCoarse*float64(x) + cCoarse)
 		if yc >= 3 && yc < h-3 {
 			mx := gAt(yc-2, x)
 			for y := yc - 1; y <= yc; y++ {
@@ -393,7 +390,7 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 			colStrength[x] = mx
 		}
 	}
-	segThresh := colStrength[argmax32(colStrength)] * float32(0.35)
+	segThresh := colStrength[argmax32(colStrength)] * 0.35
 	var activeX []int
 	for x, v := range colStrength {
 		if v > segThresh {
@@ -431,10 +428,10 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 	halfWin := max(25, origW/180)
 	derivKernel := []float32{-1.0, -3.0, -4.0, 0.0, 4.0, 3.0, 1.0}
 	var tx, ty []float64
-	for ix := pyRound(xStart); ix < pyRound(xEnd)+1; ix += sampleStep {
-		ryEst := float64(float64(mCoarse*(float64(ix)/float64(stride)))+cCoarse) * float64(stride)
-		y0 := max(4, pyRound(ryEst)-halfWin)
-		y1 := min(origH-4, pyRound(ryEst)+halfWin)
+	for ix := roundHalfEven(xStart); ix < roundHalfEven(xEnd)+1; ix += sampleStep {
+		ryEst := (mCoarse*(float64(ix)/float64(stride)) + cCoarse) * float64(stride)
+		y0 := max(4, roundHalfEven(ryEst)-halfWin)
+		y1 := min(origH-4, roundHalfEven(ryEst)+halfWin)
 		if y1-y0 < 9 {
 			continue
 		}
@@ -458,20 +455,14 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 		if grad[pk] <= 0 {
 			continue
 		}
-		// The parabola fit runs in float32 (numpy scalars); the clipped
-		// delta is then converted to a Python float.
+		// Sub-pixel peak position from a parabola through the peak and its
+		// neighbours, clipped to half a pixel.
 		delta := 0.0
 		if pk > 0 && pk < n-1 {
-			gm, gz, gp := grad[pk-1], grad[pk], grad[pk+1]
-			t := float32(2.0 * gz)
-			t = float32(gm - t)
-			t = float32(t + gp)
-			denom := float32(2.0 * t)
-			var d32 float32
-			if float32(math.Abs(float64(denom))) > float32(1e-6) {
-				d32 = (gm - gp) / denom
+			gm, gz, gp := float64(grad[pk-1]), float64(grad[pk]), float64(grad[pk+1])
+			if denom := 2 * (gm - 2*gz + gp); math.Abs(denom) > 1e-6 {
+				delta = math.Min(math.Max((gm-gp)/denom, -0.5), 0.5)
 			}
-			delta = math.Min(math.Max(float64(d32), -0.5), 0.5)
 		}
 		tx = append(tx, float64(ix))
 		ty = append(ty, float64(y0+pk)+delta)
@@ -485,7 +476,7 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 	for i := range tx {
 		residuals[i] = math.Abs(ty[i] - polyval(poly, tx[i]))
 	}
-	inlierThresh := math.Max(2.0, percentile64(residuals, 90))
+	inlierThresh := math.Max(2.0, percentile(residuals, 90))
 	{
 		var ntx, nty []float64
 		for i, r := range residuals {
@@ -501,9 +492,9 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 	imgCx, imgCy := float64(origW)/2.0, float64(origH)/2.0
 	maxRadius := math.Hypot(imgCx, imgCy)
 	cosM := math.Cos(math.Atan(mCoarse))
-	approxDx := float64(p.segmentLength * cosM)
-	stepDx := float64(p.segmentStep * cosM)
-	r2d := 180.0 / pi
+	approxDx := p.segmentLength * cosM
+	stepDx := p.segmentStep * cosM
+	r2d := 180 / math.Pi
 
 	results := []segment{}
 	for curX := xStart; curX+approxDx <= xEnd; curX += stepDx {
@@ -521,12 +512,12 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 		}
 		lin := polyfit(mx, my, 1)
 		mLoc, cLoc := lin[0], lin[1]
-		angleLoc := float64(math.Atan(mLoc) * r2d)
+		angleLoc := math.Atan(mLoc) * r2d
 		if math.Abs(angleLoc) > p.maxAngleDeg {
 			continue
 		}
-		y1 := float64(mLoc*segX1) + cLoc
-		y2 := float64(mLoc*segX2) + cLoc
+		y1 := mLoc*segX1 + cLoc
+		y2 := mLoc*segX2 + cLoc
 		p1 := [2]float64{segX1, y1}
 		p2 := [2]float64{segX2, y2}
 		sfrs := make([]*sfrResult, len(channels))

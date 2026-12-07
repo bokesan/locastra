@@ -1,13 +1,7 @@
 package main
 
-// Helpers that reproduce the exact floating-point behaviour of the numpy
-// routines used by sfr_falloff.py.
-//
-// NOTE: The Go compiler may fuse x*y+z into a single FMA instruction on some
-// architectures (e.g. arm64). numpy evaluates such expressions as separate,
-// individually rounded ufunc operations, so products whose rounding matters
-// are wrapped in explicit float64()/float32() conversions, which forbids
-// fusion per the Go spec.
+// Numeric helpers: summation, statistics, interpolation, least-squares
+// polynomial fits, window functions and the FFT used by the SFR analysis.
 
 import (
 	"math"
@@ -15,255 +9,145 @@ import (
 	"sort"
 )
 
-// pi as a variable so that expressions such as 180/pi are evaluated at run
-// time in float64 (like C's 180.0/NPY_PI) rather than as exact constants.
-var pi = math.Pi
-
-// fma32 computes float32(a*b + c) with a single rounding, matching the
-// float32 FMA used by the BLAS sdot behind np.convolve on float32 data.
-func fma32(a, b, c float32) float32 {
-	p := float64(float64(a) * float64(b)) // exact: 24+24 bits fit in 53
-	s := float64(c)
-	r := p + s
-	bb := r - p
-	lo := (p - (r - bb)) + (s - bb)
-	// Round to odd in float64, then round to float32: gives a correctly
-	// rounded float32 result of the exact sum.
-	if lo != 0 && math.Float64bits(r)&1 == 0 {
-		if lo > 0 {
-			r = math.Nextafter(r, math.Inf(1))
-		} else {
-			r = math.Nextafter(r, math.Inf(-1))
-		}
-	}
-	return float32(r)
-}
-
-// convolveSame32 reproduces np.convolve(a, k, mode="same") for float32 inputs
-// with an odd-length kernel.
+// convolveSame32 convolves a with the odd-length kernel k and returns the
+// central part of the full convolution, of the same length as a. Samples
+// outside a count as zero. Products are accumulated in float64 and rounded
+// to float32 once.
 func convolveSame32(a, k []float32) []float32 {
-	if len(k) > len(a) {
-		a, k = k, a
-	}
 	n, m := len(a), len(k)
 	off := (m - 1) / 2
 	out := make([]float32, n)
-	for o := 0; o < n; o++ {
-		i := o + off // index into the "full" convolution
-		lo := i - m + 1
-		if lo < 0 {
-			lo = 0
-		}
-		hi := i
-		if hi > n-1 {
-			hi = n - 1
-		}
-		var s float32
+	for o := range out {
+		i := o + off // index into the full convolution
+		lo := max(0, i-m+1)
+		hi := min(n-1, i)
+		var s float64
 		for j := lo; j <= hi; j++ {
-			s = fma32(a[j], k[i-j], s)
+			s += float64(a[j]) * float64(k[i-j])
 		}
-		out[o] = s
+		out[o] = float32(s)
 	}
 	return out
 }
 
-// pairwiseSum64 reproduces numpy's pairwise summation (np.sum on float64).
-func pairwiseSum64(a []float64) float64 {
-	n := len(a)
-	if n < 8 {
-		res := 0.0
-		for _, v := range a {
-			res += v
+// sum64 returns the sum of a using Neumaier's variant of Kahan summation,
+// whose error does not grow with the length of a.
+func sum64(a []float64) float64 {
+	var s, comp float64
+	for _, v := range a {
+		t := s + v
+		if math.Abs(s) >= math.Abs(v) {
+			comp += (s - t) + v
+		} else {
+			comp += (v - t) + s
 		}
-		return res
+		s = t
 	}
-	if n <= 128 {
-		var r [8]float64
-		copy(r[:], a[:8])
-		i := 8
-		for ; i < n-(n%8); i += 8 {
-			for j := 0; j < 8; j++ {
-				r[j] += a[i+j]
-			}
-		}
-		res := ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]))
-		for ; i < n; i++ {
-			res += a[i]
-		}
-		return res
-	}
-	n2 := n / 2
-	n2 -= n2 % 8
-	return pairwiseSum64(a[:n2]) + pairwiseSum64(a[n2:])
+	return s + comp
 }
 
-// pairwiseSum32 reproduces numpy's pairwise summation for float32 arrays.
-func pairwiseSum32(a []float32) float32 {
-	n := len(a)
-	if n < 8 {
-		var res float32
-		for _, v := range a {
-			res += v
-		}
-		return res
-	}
-	if n <= 128 {
-		var r [8]float32
-		copy(r[:], a[:8])
-		i := 8
-		for ; i < n-(n%8); i += 8 {
-			for j := 0; j < 8; j++ {
-				r[j] += a[i+j]
-			}
-		}
-		res := ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]))
-		for ; i < n; i++ {
-			res += a[i]
-		}
-		return res
-	}
-	n2 := n / 2
-	n2 -= n2 % 8
-	return pairwiseSum32(a[:n2]) + pairwiseSum32(a[n2:])
-}
-
-// mean64 reproduces np.mean for float64 arrays (NaN for empty input).
+// mean64 returns the arithmetic mean of a (NaN if a is empty).
 func mean64(a []float64) float64 {
-	return pairwiseSum64(a) / float64(len(a))
+	if len(a) == 0 {
+		return math.NaN()
+	}
+	return sum64(a) / float64(len(a))
 }
 
-// mean32 reproduces np.mean for float32 arrays (float32 accumulator).
+// mean32 returns the arithmetic mean of a (NaN if a is empty). The sum is
+// accumulated in float64.
 func mean32(a []float32) float32 {
 	if len(a) == 0 {
 		return float32(math.NaN())
 	}
-	return pairwiseSum32(a) / float32(len(a))
+	var s float64
+	for _, v := range a {
+		s += float64(v)
+	}
+	return float32(s / float64(len(a)))
 }
 
-// percentile32 reproduces np.percentile(a, q) (linear method) for float32
-// data with a Python-float q. The interpolation is done in float32.
-func percentile32(a []float32, q float64) float32 {
-	s := append([]float32(nil), a...)
+// percentile returns the q-th percentile (0 <= q <= 100) of a, interpolating
+// linearly between the two nearest ranks. a is not modified.
+func percentile[T float32 | float64](a []T, q float64) T {
+	s := slices.Clone(a)
 	slices.Sort(s)
 	n := len(s)
-	qq := q / 100
-	vi := float64(float64(n-1) * qq)
-	prev := math.Floor(vi)
-	gamma := vi - prev
-	ia, ib := int(prev), int(prev)+1
-	if vi >= float64(n-1) {
-		ia, ib = n-1, n-1
+	pos := float64(n-1) * q / 100
+	pos = math.Min(math.Max(pos, 0), float64(n-1))
+	i := int(pos)
+	if i == n-1 {
+		return s[i]
 	}
-	if vi < 0 {
-		ia, ib = 0, 0
-	}
-	a0, b0 := s[ia], s[ib]
-	diff := b0 - a0
-	if gamma >= 0.5 {
-		return b0 - float32(diff*float32(1-gamma))
-	}
-	return a0 + float32(diff*float32(gamma))
+	frac := pos - float64(i)
+	return T(float64(s[i]) + (float64(s[i+1])-float64(s[i]))*frac)
 }
 
-// percentile64 reproduces np.percentile(a, q) (linear method) for float64.
-func percentile64(a []float64, q float64) float64 {
-	s := append([]float64(nil), a...)
-	sort.Float64s(s)
-	n := len(s)
-	qq := q / 100
-	vi := float64(float64(n-1) * qq)
-	prev := math.Floor(vi)
-	gamma := vi - prev
-	ia, ib := int(prev), int(prev)+1
-	if vi >= float64(n-1) {
-		ia, ib = n-1, n-1
-	}
-	if vi < 0 {
-		ia, ib = 0, 0
-	}
-	a0, b0 := s[ia], s[ib]
-	diff := b0 - a0
-	if gamma >= 0.5 {
-		return b0 - float64(diff*(1-gamma))
-	}
-	return a0 + float64(diff*gamma)
-}
-
-// linspace reproduces np.linspace(start, stop, num) (endpoint=True).
+// linspace returns num evenly spaced values from start to stop, both
+// included.
 func linspace(start, stop float64, num int) []float64 {
 	out := make([]float64, num)
-	div := float64(num - 1)
-	step := (stop - start) / div
+	if num == 1 {
+		out[0] = start
+		return out
+	}
+	step := (stop - start) / float64(num-1)
 	for i := range out {
-		out[i] = float64(float64(i)*step) + start
+		out[i] = start + float64(i)*step
 	}
-	if num > 1 {
-		out[num-1] = stop
-	}
+	out[num-1] = stop
 	return out
 }
 
-// interp reproduces np.interp(x, xp, fp) for increasing xp. numpy's C
-// implementation is compiled with FMA contraction, hence math.FMA.
+// interp evaluates at each x the piecewise linear function through the
+// points (xp[i], fp[i]); xp must be strictly increasing. Values of x outside
+// [xp[0], xp[len(xp)-1]] get the nearest end value.
 func interp(x, xp, fp []float64) []float64 {
 	n := len(xp)
 	out := make([]float64, len(x))
 	for i, xv := range x {
 		switch {
-		case xv < xp[0]:
+		case xv <= xp[0]:
 			out[i] = fp[0]
-		case xv > xp[n-1]:
-			out[i] = fp[n-1]
-		case xv == xp[n-1]:
+		case xv >= xp[n-1]:
 			out[i] = fp[n-1]
 		default:
+			// xp[j] <= xv < xp[j+1]
 			j := sort.Search(n, func(k int) bool { return xp[k] > xv }) - 1
-			if xp[j] == xv {
-				out[i] = fp[j]
-				continue
-			}
-			slope := (fp[j+1] - fp[j]) / (xp[j+1] - xp[j])
-			r := math.FMA(slope, xv-xp[j], fp[j])
-			if math.IsNaN(r) {
-				r = math.FMA(slope, xv-xp[j+1], fp[j+1])
-				if math.IsNaN(r) && fp[j] == fp[j+1] {
-					r = fp[j]
-				}
-			}
-			out[i] = r
+			t := (xv - xp[j]) / (xp[j+1] - xp[j])
+			out[i] = fp[j] + t*(fp[j+1]-fp[j])
 		}
 	}
 	return out
 }
 
-// polyfit reproduces np.polyfit(x, y, deg): least squares on a column-scaled
-// Vandermonde matrix. Coefficients are returned highest power first.
+// polyfit returns the coefficients of the polynomial of degree deg that fits
+// the points (x[i], y[i]) best in the least-squares sense, highest power
+// first. It solves the Vandermonde system by Householder QR after scaling
+// each column to unit norm, which keeps the system well conditioned for
+// large x.
 func polyfit(x, y []float64, deg int) []float64 {
 	n, m := len(x), deg+1
-	// Column-major scaled Vandermonde matrix.
+	// Column-major scaled Vandermonde matrix; column c holds x^(deg-c).
 	A := make([][]float64, m)
 	scale := make([]float64, m)
 	for c := 0; c < m; c++ {
 		col := make([]float64, n)
 		p := deg - c
+		norm := 0.0
 		for i, xv := range x {
-			v := 1.0
-			for k := 0; k < p; k++ {
-				v = float64(v * xv)
-			}
-			col[i] = v
+			col[i] = math.Pow(xv, float64(p))
+			norm = math.Hypot(norm, col[i])
 		}
-		sq := make([]float64, n)
-		for i, v := range col {
-			sq[i] = float64(v * v)
+		if norm == 0 {
+			norm = 1
 		}
-		scale[c] = math.Sqrt(pairwiseSum64(sq))
 		for i := range col {
-			col[i] /= scale[c]
+			col[i] /= norm
 		}
-		A[c] = col
+		A[c], scale[c] = col, norm
 	}
-	b := append([]float64(nil), y...)
+	b := slices.Clone(y)
 	// Householder QR.
 	for k := 0; k < m; k++ {
 		col := A[k]
@@ -278,8 +162,7 @@ func polyfit(x, y []float64, deg int) []float64 {
 		if col[k] < 0 {
 			alpha = norm
 		}
-		v := make([]float64, n-k)
-		copy(v, col[k:])
+		v := slices.Clone(col[k:])
 		v[0] -= alpha
 		vnorm2 := 0.0
 		for _, t := range v {
@@ -318,16 +201,18 @@ func polyfit(x, y []float64, deg int) []float64 {
 	return coef
 }
 
-// polyval reproduces np.polyval (Horner's scheme without fusion).
+// polyval evaluates the polynomial with coefficients p (highest power
+// first) at x using Horner's scheme.
 func polyval(p []float64, x float64) float64 {
 	y := 0.0
 	for _, c := range p {
-		y = float64(y*x) + c
+		y = math.FMA(y, x, c)
 	}
 	return y
 }
 
-// hamming reproduces np.hamming(M).
+// hamming returns the symmetric Hamming window of length M:
+// w[i] = 0.54 - 0.46*cos(2*pi*i/(M-1)).
 func hamming(M int) []float64 {
 	out := make([]float64, M)
 	if M == 1 {
@@ -335,13 +220,13 @@ func hamming(M int) []float64 {
 		return out
 	}
 	for i := range out {
-		n := float64(1 - M + 2*i)
-		out[i] = 0.54 + float64(0.46*math.Cos(float64(pi*n)/float64(M-1)))
+		out[i] = 0.54 - 0.46*math.Cos(2*math.Pi*float64(i)/float64(M-1))
 	}
 	return out
 }
 
-// rfftMag returns |rfft(x, n)| for the first nOut bins (n a power of two).
+// rfftMag returns the magnitudes of the first nOut bins of the discrete
+// Fourier transform of x zero-padded to length n (n a power of two).
 func rfftMag(x []float64, n, nOut int) []float64 {
 	re := make([]float64, n)
 	im := make([]float64, n)
@@ -386,6 +271,7 @@ func rfftMag(x []float64, n, nOut int) []float64 {
 	return out
 }
 
+// argmax32 returns the index of the first maximum of a.
 func argmax32(a []float32) int {
 	best := 0
 	for i, v := range a {
@@ -396,6 +282,7 @@ func argmax32(a []float32) int {
 	return best
 }
 
+// argmax64 returns the index of the first maximum of a.
 func argmax64(a []float64) int {
 	best := 0
 	for i, v := range a {

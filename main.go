@@ -1,5 +1,5 @@
 // Command locastra (LoCAstra) is an 8x-oversampled ISO 12233 slanted-edge SFR falloff
-// analyzer for raw camera files (derived from sfr_falloff.py). Each CFA
+// analyzer for raw camera files. Each CFA
 // color channel and the white-balanced combination of all pixels ("Y") are
 // analyzed separately.
 package main
@@ -104,8 +104,8 @@ func argError(msg string) {
 	os.Exit(2)
 }
 
-// parseArgs parses arguments like Python's argparse: options may appear
-// anywhere, as "--opt value" or "--opt=value", and may be abbreviated.
+// parseArgs parses the command line: options may appear anywhere, as
+// "--opt value" or "--opt=value", and may be abbreviated.
 func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
 		xOrigin: "center", xUnit: "mm"}
@@ -156,8 +156,8 @@ func parseArgs(args []string) options {
 			}
 		}
 		if len(matches) == 0 {
-			// argparse treats negative numbers and unknown dash-arguments
-			// containing a space as positionals.
+			// Negative numbers and unknown dash-arguments containing a
+			// space are treated as positionals.
 			if looksNumeric(a) || strings.Contains(a, " ") {
 				o.images = append(o.images, a)
 				continue
@@ -252,8 +252,10 @@ func looksNumeric(s string) bool {
 	return err == nil
 }
 
-// pyRepr formats a float64 like Python's repr(float).
-func pyRepr(x float64) string {
+// reprFloat formats a float64 as the shortest string that round-trips,
+// in positional notation for exponents -4 to 15 (always with a decimal
+// point) and in scientific notation otherwise.
+func reprFloat(x float64) string {
 	switch {
 	case math.IsNaN(x):
 		return "nan"
@@ -298,8 +300,9 @@ func pyRepr(x float64) string {
 	return fmt.Sprintf("%s%se%s%02d", sign, m, es, exp)
 }
 
-// pyRoundN mirrors Python's round(x, n) for floats.
-func pyRoundN(x float64, n int) float64 {
+// roundN rounds x to n decimal places, using the correctly rounded
+// decimal representation of x.
+func roundN(x float64, n int) float64 {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return x
 	}
@@ -307,7 +310,8 @@ func pyRoundN(x float64, n int) float64 {
 	return r
 }
 
-// csvField quotes a field the way Python's csv module (QUOTE_MINIMAL) does.
+// csvField quotes a field if it contains a comma, quote or line break,
+// doubling embedded quotes.
 func csvField(s string) string {
 	if strings.ContainsAny(s, ",\"\r\n") {
 		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
@@ -407,7 +411,7 @@ func csvRows(r *imageResult) [][]string {
 		if r.src.pixelPitch <= 0 {
 			return ""
 		}
-		return pyRepr(pyRoundN(cyPx*1000/r.src.pixelPitch, 2))
+		return reprFloat(roundN(cyPx*1000/r.src.pixelPitch, 2))
 	}
 	for i, s := range r.segments {
 		for c, res := range s.sfr {
@@ -416,14 +420,14 @@ func csvRows(r *imageResult) [][]string {
 			}
 			rows = append(rows, []string{
 				base, strconv.Itoa(i), r.channels[c].name,
-				pyRepr(pyRoundN(s.midpoint[0], 2)),
-				pyRepr(pyRoundN(s.midpoint[1], 2)),
-				pyRepr(pyRoundN(s.signedPos, 4)),
-				pyRepr(pyRoundN(s.normRadius, 4)),
-				pyRepr(pyRoundN(s.angleDeg, 4)),
-				pyRepr(pyRoundN(res.mtf50, 5)),
-				pyRepr(pyRoundN(res.mtf20, 5)),
-				pyRepr(pyRoundN(res.contrast, 4)),
+				reprFloat(roundN(s.midpoint[0], 2)),
+				reprFloat(roundN(s.midpoint[1], 2)),
+				reprFloat(roundN(s.signedPos, 4)),
+				reprFloat(roundN(s.normRadius, 4)),
+				reprFloat(roundN(s.angleDeg, 4)),
+				reprFloat(roundN(res.mtf50, 5)),
+				reprFloat(roundN(res.mtf20, 5)),
+				reprFloat(roundN(res.contrast, 4)),
 				lpmm(res.mtf50), lpmm(res.mtf20),
 			})
 		}
