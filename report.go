@@ -610,6 +610,12 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
 <p class="note">Sagittal MTF only: the edge runs horizontally through the
 image center, i.e. along the image radius, so all values are sagittal
 (radial detail). The tangential MTF is not measured.</p>
+<p class="note">Channels: R, G and B use only the photosites of that color
+in the sensor's color filter array; the raw data is not demosaiced. Y is
+not a sensor channel: it uses all photosites, with the R and B values
+scaled to match the G values (white balance, given in the graph captions).
+It shows the sharpness of the combined image, so it is typically somewhat
+lower than the best color channel because of chromatic aberration.</p>
 
 <h2>Summary</h2>
 <table>
