@@ -1,0 +1,25 @@
+# The locastra executable (built by "go build")
+/locastra
+/locastra.exe
+
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binaries, built with "go test -c"
+*.test
+
+# Coverage and CPU profiles (go test -coverprofile, locastra --cpuprofile)
+*.out
+coverage.*
+*.prof
+
+# Go workspace file
+go.work
+go.work.sum
+
+# Environment files
+.env
