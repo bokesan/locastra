@@ -152,4 +152,43 @@ micrometers. `cfaPattern` lists the rows of the pattern, separated by
 
 ## Taking the test images
 
-To be written.
+1. **Target.** Use a target with a single straight edge. The best target
+   is a backlit knife edge, but a printed target works too.
+2. **Edge orientation.** Mount the target so that the edge runs roughly
+   horizontally, slanted by about 5°. Anything from 2° to 15° works.
+3. **Target tilt.** Tilt the target around its vertical axis so that one
+   end of the edge (usually the left one) is closer to the camera than the
+   other. This is essential: the position of the sharpest part of the edge
+   then shows where the lens focuses, which is what the focus-shift and
+   axial CA (LoCA) results are based on.
+
+   How much to tilt depends on the lens. For lenses with little LoCA and
+   focus shift, a small tilt is enough and spreads the sharpness peak over
+   a larger part of the image. Lenses with more LoCA or focus shift need a
+   larger tilt, so that the peaks do not wander outside the image area. If
+   a curve's peak lies at the end of the measured part of the edge, the
+   tilt was too small.
+4. **Camera support.** Use a tripod or an optical bench, and take all
+   images in landscape orientation.
+5. **Alignment.** Align the camera so that the edge runs through the
+   center of the image.
+6. **Focus.** Set the camera or lens to manual focus and focus on the
+   center of the target. With a backlit target, light the camera side of
+   the target with a flashlight while focusing; that makes focusing much
+   easier.
+
+   If your camera allows stopped-down focusing, it is often best to focus
+   one or two stops below the maximum aperture. With good lenses, focusing
+   wide open is fine, but older lenses in particular often benefit from
+   stopping down for focusing.
+7. **Camera settings.** Set the camera to record raw images at base ISO,
+   in aperture-priority mode without exposure compensation. The camera's
+   metering then leaves the bright side of the edge unclipped in the raw
+   data, without further adjustment. Use a remote release, a shutter delay
+   or the self-timer to prevent vibrations.
+8. **Shooting.** Take a single shot at each aperture (full, half or third
+   stops, as you like) without changing the focus. When comparing lenses,
+   do not move the camera when changing lenses.
+9. **Analysis.** Pass all images of the session to a single `locastra`
+   invocation, e.g. `locastra --report reports/ *.NEF`, and look at the
+   reports.
