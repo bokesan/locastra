@@ -38,6 +38,9 @@ type segment struct {
 	sfr []*sfrResult
 }
 
+// tukeyAlpha is the tapered fraction of the Tukey window applied to the LSF.
+const tukeyAlpha = 0.6
+
 // floorInt / ceilInt return floor(v) / ceil(v) as an int.
 func floorInt(v float64) int { return int(math.Floor(v)) }
 func ceilInt(v float64) int  { return int(math.Ceil(v)) }
@@ -165,7 +168,10 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 	lsf[0] = esf[1] - esf[0]
 	lsf[nBins-1] = esf[nBins-1] - esf[nBins-2]
 
-	// 3. Center LSF at peak and apply a Hamming window.
+	// 3. Center LSF at peak and apply a Tukey window. Its flat middle leaves
+	// the LSF undistorted, so wide LSFs are not narrowed the way a Hamming
+	// window narrows them, which overestimates MTF50 of blurry edges. See
+	// https://mtfmapper.blogspot.com/2015/06/improved-apodization-and-bias-correction.html
 	peakIdx := argmax64(lsf)
 	shift := nBins/2 - peakIdx
 	lsfCentered := make([]float64, nBins)
@@ -181,7 +187,7 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 			lsfCentered[i] = 0
 		}
 	}
-	window := hamming(nBins)
+	window := tukey(nBins, tukeyAlpha)
 	lsfWin := make([]float64, nBins)
 	for i := range lsfWin {
 		lsfWin[i] = lsfCentered[i] * window[i]
@@ -190,7 +196,10 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 		return nil
 	}
 
-	// 4. FFT and discrete-derivative sinc correction.
+	// 4. FFT, then divide out the transfer functions of the processing
+	// itself: the central-difference derivative over +-1 bin,
+	// sin(2*pi*f*d)/(2*pi*f*d), and the averaging of samples within bins of
+	// width d, a box filter with transfer function sin(pi*f*d)/(pi*f*d).
 	nFFT := max(2048, 1<<int(math.Ceil(math.Log2(float64(nBins*4)))))
 	nOut := nFFT/2 + 1
 	fftMag := rfftMag(lsfWin, nFFT, nOut)
@@ -206,12 +215,7 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 		}
 	}
 	for i, f := range freqs {
-		arg2 := 2 * math.Pi * f / float64(oversample)
-		corr := 1.0
-		if arg2 > 1e-6 {
-			corr = arg2 / math.Sin(arg2)
-		}
-		mtf[i] = mtf[i] * corr
+		mtf[i] /= sinc(2*math.Pi*f*d) * sinc(math.Pi*f*d)
 	}
 	mtf[0] = 1.0
 

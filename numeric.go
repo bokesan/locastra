@@ -211,16 +211,28 @@ func polyval(p []float64, x float64) float64 {
 	return y
 }
 
-// hamming returns the symmetric Hamming window of length M:
-// w[i] = 0.54 - 0.46*cos(2*pi*i/(M-1)).
-func hamming(M int) []float64 {
-	out := make([]float64, M)
-	if M == 1 {
-		out[0] = 1
-		return out
+// sinc returns sin(x)/x.
+func sinc(x float64) float64 {
+	if math.Abs(x) < 1e-6 {
+		return 1
 	}
+	return math.Sin(x) / x
+}
+
+// tukey returns the symmetric Tukey (tapered cosine) window of length M:
+// flat in the middle, with raised-cosine tapers that together make up the
+// fraction alpha (0..1) of the window. alpha = 0 gives a rectangular window,
+// alpha = 1 a Hann window.
+func tukey(M int, alpha float64) []float64 {
+	out := make([]float64, M)
+	taper := alpha * float64(M-1) / 2 // length of each taper
 	for i := range out {
-		out[i] = 0.54 - 0.46*math.Cos(2*math.Pi*float64(i)/float64(M-1))
+		x := math.Min(float64(i), float64(M-1-i)) // distance from the nearer end
+		if x < taper {
+			out[i] = 0.5 * (1 - math.Cos(math.Pi*x/taper))
+		} else {
+			out[i] = 1
+		}
 	}
 	return out
 }
