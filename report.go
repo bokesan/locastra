@@ -449,19 +449,30 @@ func findPeak(pts plotter.XYs) (float64, bool) {
 	return peak, true
 }
 
-// apertureColor interpolates a viridis-like palette: t=0 (widest aperture)
-// is dark purple, t=1 (smallest aperture) yellow-green. The lightest end of
-// viridis is skipped because it is hard to see on white.
+// apertureColor returns the color of an aperture's line: t=0 (widest
+// aperture) is dark blue, t=1 (smallest aperture) dark red, passing through
+// cyan, green, yellow and orange. It uses the Turbo colormap (polynomial
+// approximation by Anton Mikhailov), without its darkest and lightest
+// ends, and darkens colors that would be hard to see on white.
 func apertureColor(t float64) color.Color {
-	stops := [][3]float64{{68, 1, 84}, {59, 82, 139}, {33, 145, 140}, {94, 201, 98}, {253, 231, 37}}
-	t = math.Min(math.Max(t, 0), 1) * 0.85 * float64(len(stops)-1)
-	i := min(int(t), len(stops)-2)
-	f := t - float64(i)
-	var c [3]uint8
-	for k := range c {
-		c[k] = uint8(math.Round(stops[i][k] + (stops[i+1][k]-stops[i][k])*f))
+	t = 0.08 + 0.87*math.Min(math.Max(t, 0), 1)
+	poly := func(c [6]float64) float64 {
+		v := c[5]
+		for i := 4; i >= 0; i-- {
+			v = v*t + c[i]
+		}
+		return math.Min(math.Max(v, 0), 1)
 	}
-	return color.RGBA{R: c[0], G: c[1], B: c[2], A: 0xff}
+	r := poly([6]float64{0.13572138, 4.61539260, -42.66032258, 132.13108234, -152.94239396, 59.28637943})
+	g := poly([6]float64{0.09140261, 2.19418839, 4.84296658, -14.18503333, 4.27729857, 2.82956604})
+	b := poly([6]float64{0.10667330, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973})
+	// Limit the luminance so that yellow and light green stay visible.
+	const maxLum = 0.55
+	if lum := 0.2126*r + 0.7152*g + 0.0722*b; lum > maxLum {
+		r, g, b = r*maxLum/lum, g*maxLum/lum, b*maxLum/lum
+	}
+	to8 := func(v float64) uint8 { return uint8(math.Round(v * 255)) }
+	return color.RGBA{R: to8(r), G: to8(g), B: to8(b), A: 0xff}
 }
 
 // focusShiftGraph plots the MTF50 of one channel for every aperture of the
@@ -496,6 +507,10 @@ func focusShiftGraph(g *reportGroup, c int, ax xAxis, yMax float64) (template.HT
 		}
 		line.Color = apertureColor(t)
 		line.Width = vg.Points(1.3)
+		if !isFullStop(r.meta.fNumber) {
+			// Intermediate stops dashed: neighbors differ in style, too.
+			line.Dashes = []vg.Length{vg.Points(5), vg.Points(2.5)}
+		}
 		p.Add(line)
 		label := fmt.Sprintf("f/%g", r.meta.fNumber)
 		if x, ok := peakPosition(r, c, ax); ok {
@@ -632,9 +647,11 @@ See the focus-shift graphs for how peak positions are determined.</p>
 {{end}}
 
 <h2>Focus shift</h2>
-<p>MTF50 of each channel for all apertures. The test target is tilted
-(usually the left end of the edge is closest to the camera), so a focus
-shift when stopping down moves the peak along the X axis.</p>
+<p>MTF50 of each channel for all apertures, from the widest (blue) to the
+smallest (red); full stops are drawn as solid lines, intermediate stops
+dashed. The test target is tilted (usually the left end of the edge is
+closest to the camera), so a focus shift when stopping down moves the peak
+along the X axis.</p>
 <p>The legends give the position of each curve's peak, in
 {{.XDescription}}. It is the vertex of a parabola fitted to the segments
 within ±500 px of the highest value of a ±250 px moving average.</p>
