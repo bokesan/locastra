@@ -71,7 +71,7 @@ func printGroupText(w io.Writer, g *reportGroup, o reportOptions) {
 		return
 	}
 	first := ok[0]
-	info := fmt.Sprintf("CFA %s", first.src.cfa)
+	info := fmt.Sprintf("Decoded with %s, CFA %s", first.src.decoder, first.src.cfa)
 	if first.src.pixelPitch > 0 {
 		info += fmt.Sprintf(", pixel pitch %g µm (%s)", first.src.pixelPitch, first.src.pitchOrigin)
 	}

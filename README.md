@@ -46,12 +46,17 @@ This much more refined Go implementation was written using extensive help from C
 ## Requirements
 
 - [Go](https://go.dev/) 1.27 or later, to build the program
-- [dcraw](https://github.com/bokesan/dcraw), in `PATH`, to decode the raw
-  files
+- A raw decoder, in `PATH`; preferably both:
+  - the sample programs of [LibRaw](https://www.libraw.org/)
+    (`unprocessed_raw` and `raw-identify`; in many Linux distributions a
+    separate package, e.g. `LibRaw-samples` on Fedora), which support
+    most current cameras, and
+  - [dcraw](https://github.com/bokesan/dcraw), used for files that LibRaw
+    cannot decode, or whose CFA pattern LibRaw cannot report (X-Trans).
 - [ExifTool](https://exiftool.org/), in `PATH` (recommended), to read the
   camera, lens and exposure metadata. Without it, LoCAstra falls back to
-  the metadata reported by dcraw, which lacks the lens name and image
-  orientation.
+  the metadata reported by the raw decoder, which lacks the lens name and
+  image orientation.
 
 ## Building
 
@@ -67,8 +72,8 @@ This produces the `locastra` executable in the current directory.
 locastra [options] images...
 ```
 
-The images must be raw files that dcraw can decode (`.nef`, `.cr2`,
-`.arw`, `.raf`, `.dng`, ...) from a camera with a color filter array,
+The images must be raw files that LibRaw or dcraw can decode (`.nef`,
+`.cr2`, `.cr3`, `.arw`, `.raf`, `.dng`, ...) from a camera with a color filter array,
 taken in landscape orientation. Each image should show one
 near-horizontal edge (within ±25°).
 
@@ -120,7 +125,8 @@ file is left as it is.
 | `--x-unit mm\|px` | Unit of X positions: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
 | `--csv FILE` | Write the MTF data of all segments and channels as CSV |
 | `--cameras FILE` | Camera configuration file (default: see [Camera configuration](#camera-configuration)) |
-| `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or dcraw) |
+| `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or the raw decoder) |
+| `--decoder auto\|libraw\|dcraw` | Raw decoder (default: `auto`, see [Raw decoding](#raw-decoding)) |
 | `--pitch UM` | Pixel pitch in micrometers; adds lp/mm values (default: from the camera configuration or the EXIF focal plane resolution) |
 | `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8) |
 | `-v`, `--verbose` | Also print the MTF50 of every edge segment |
@@ -139,7 +145,7 @@ The camera configuration file supplies the color filter array pattern
 and the pixel pitch per camera model. The pixel pitch is needed to report
 the resolution in line pairs per millimeter (lp/mm) and to scale the
 graphs' X axis in millimeters. Without an entry, the CFA pattern reported
-by dcraw is used, and the pixel pitch is derived from the EXIF focal plane
+by the raw decoder is used, and the pixel pitch is derived from the EXIF focal plane
 resolution if the camera records it (Nikon cameras, for example, do not).
 If the pitch is unknown, results are given in cycles per pixel and the X
 axis in pixels.
@@ -165,10 +171,27 @@ in:
    Windows, `~/Library/Application Support/locastra/` on macOS.
 
 `make` and `models` are matched case-insensitively against the camera
-name reported by dcraw (e.g. "Nikon Z 7"). `pixelPitch` is in
+name reported by the raw decoder (e.g. "Nikon Z 7") or, if that does not
+match, by ExifTool. `pixelPitch` is in
 micrometers. `cfaPattern` lists the rows of the pattern, separated by
 `/`; X-Trans patterns (6×6) are supported as well. See
 `resources/cameras.json` for more examples.
+
+### Raw decoding
+
+LibRaw's `unprocessed_raw` is tried first, dcraw (`dcraw -c -4 -D -t 0`)
+second. Both extract the undemosaiced sensor data without any scaling;
+where both support a file, the pixel values are identical, but the crop
+of the visible image area may differ by a few pixels. dcraw is used if
+LibRaw cannot decode the file, or if it cannot report the file's CFA
+pattern (X-Trans) and none is given with `--cfa` or in the camera
+configuration. The other order would not work: for some formats it does
+not support, dcraw does not fail but returns an all-zero or garbled image.
+
+`--decoder libraw` or `--decoder dcraw` uses only one of them. CFA
+patterns in the camera configuration and given with `--cfa` refer to the
+decoder's crop; this matters only for X-Trans sensors, whose 6×6 pattern
+may be shifted if the two decoders crop differently.
 
 ## Taking the test images
 

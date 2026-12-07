@@ -30,6 +30,7 @@ type options struct {
 	cfa        string
 	pitch      float64
 	cameras    string
+	decoder    string
 	reportDir  string
 	jobs       int
 	verbose    bool
@@ -42,8 +43,9 @@ type options struct {
 const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
                 [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
                 [--csv CSV] [--cfa CFA] [--pitch PITCH] [--cameras CAMERAS]
-                [--report DIR] [--x-origin {center,left}] [--x-unit {mm,px}]
-                [--full-stops] [--jobs JOBS] [--cpuprofile FILE] [-v]
+                [--decoder {auto,libraw,dcraw}] [--report DIR]
+                [--x-origin {center,left}] [--x-unit {mm,px}] [--full-stops]
+                [--jobs JOBS] [--cpuprofile FILE] [-v]
                 images [images ...]
 `
 
@@ -68,7 +70,7 @@ options:
                         Max angle in degrees (default: 25.0)
   --csv CSV             Optional CSV output path for plotting MTF falloff
   --cfa CFA             CFA pattern, e.g. RG/GB (default: from the camera
-                        config or dcraw)
+                        config or the raw decoder)
   --pitch PITCH         Pixel pitch in micrometers, adds lp/mm (default: from
                         the camera config)
   --cameras CAMERAS     Camera configuration file (default: cameras.json in
@@ -76,6 +78,10 @@ options:
                         the user configuration directory, e.g.
                         ~/.config/locastra/cameras.json or
                         %APPDATA%\locastra\cameras.json)
+  --decoder {auto,libraw,dcraw}
+                        Raw decoder: LibRaw's unprocessed_raw and
+                        raw-identify, falling back to dcraw for files LibRaw
+                        cannot decode (default: auto), or only one of them
   --report DIR          Write HTML reports into DIR: one per camera, lens and
                         focal length, with one graph per f-number
   --x-origin {center,left}
@@ -92,10 +98,10 @@ options:
                         ...) in between
   -v, --verbose         Also print the MTF50 of every edge segment
 
-Raw files (.nef, .cr2, .arw, .raf, .dng, ...) are decoded with
-"dcraw -c -4 -D -t 0" and analyzed per CFA color channel and for all
-pixels of the white-balanced image ("Y"). Metadata is read with exiftool
-(falling back to dcraw).
+Raw files (.nef, .cr2, .arw, .raf, .dng, ...) are decoded, undemosaiced,
+with LibRaw's unprocessed_raw or "dcraw -c -4 -D -t 0" and analyzed per CFA
+color channel and for all pixels of the white-balanced image ("Y").
+Metadata is read with exiftool (falling back to the raw decoder).
 `
 
 func argError(msg string) {
@@ -108,9 +114,9 @@ func argError(msg string) {
 // "--opt value" or "--opt=value", and may be abbreviated.
 func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
-		xOrigin: "center", xUnit: "mm"}
+		xOrigin: "center", xUnit: "mm", decoder: "auto"}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--cfa", "--pitch", "--cameras", "--report", "--x-origin", "--x-unit", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--help"}
+		"--cfa", "--pitch", "--cameras", "--decoder", "--report", "--x-origin", "--x-unit", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -211,6 +217,8 @@ func parseArgs(args []string) options {
 			o.pitch = parseFloat(name, val)
 		case "--cameras":
 			o.cameras = val
+		case "--decoder":
+			o.decoder = choice(name, val, "auto", "libraw", "dcraw")
 		case "--report":
 			o.reportDir = val
 		case "--cpuprofile":
@@ -330,7 +338,7 @@ func fmtOpt(r *sfrResult, get func(*sfrResult) float64, f string, width int) str
 // analyzeImage decodes and analyzes one raw image.
 func analyzeImage(path string, meta imageMeta, o options, cameras []cameraConfig, params analyzeParams) *imageResult {
 	r := &imageResult{path: path, meta: meta}
-	src, err := loadImageSource(path, o, cameras)
+	src, err := loadImageSource(path, meta.camera, o, cameras)
 	if err != nil {
 		r.err = err
 		return r
@@ -368,8 +376,8 @@ func printResult(out *bufio.Writer, r *imageResult, o options) {
 	if src.pixelPitch > 0 {
 		pitchInfo = fmt.Sprintf(", pixel pitch %.4g µm from %s", src.pixelPitch, src.pitchOrigin)
 	}
-	fmt.Fprintf(out, "%s: %d SFR segments analyzed (%dx oversampling, CFA %s from %s%s)\n",
-		r.path, len(r.segments), o.oversample, src.cfa, src.cfaOrigin, pitchInfo)
+	fmt.Fprintf(out, "%s: %d SFR segments analyzed (decoded with %s, %dx oversampling, CFA %s from %s%s)\n",
+		r.path, len(r.segments), src.decoder, o.oversample, src.cfa, src.cfaOrigin, pitchInfo)
 	printMeta(out, r.meta)
 	if wb := wbDescription(r); wb != "" {
 		fmt.Fprintf(out, "  %s\n", wb)
@@ -528,7 +536,7 @@ func main() {
 		fmt.Fprint(out, "Reading metadata... ")
 		out.Flush()
 	}
-	metas := readMetadata(o.images)
+	metas := readMetadata(o.images, decoderChain(o.decoder))
 	if reportMode {
 		fmt.Fprintln(out, "done")
 		out.Flush()

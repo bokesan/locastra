@@ -564,13 +564,13 @@ type reportGraph struct {
 }
 
 type reportData struct {
-	Title, Camera, Lens, Focal, Pitch, CFA, Params string
-	Channels                                       []string
-	HasLpmm                                        bool
-	Rows                                           []reportRow
-	Graphs                                         []reportGraph
-	FocusGraphs                                    []template.HTML
-	XDescription                                   string
+	Title, Camera, Lens, Focal, Pitch, CFA, Decoder, Params string
+	Channels                                                []string
+	HasLpmm                                                 bool
+	Rows                                                    []reportRow
+	Graphs                                                  []reportGraph
+	FocusGraphs                                             []template.HTML
+	XDescription                                            string
 }
 
 var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
@@ -605,6 +605,7 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
   <dt>Focal length</dt><dd>{{.Focal}}</dd>
   {{if .Pitch}}<dt>Pixel pitch</dt><dd>{{.Pitch}}</dd>{{end}}
   <dt>CFA pattern</dt><dd>{{.CFA}}</dd>
+  <dt>Raw decoder</dt><dd>{{.Decoder}}</dd>
   <dt>Analysis</dt><dd>{{.Params}}</dd>
 </dl>
 <p class="note">Sagittal MTF only: the edge runs horizontally through the
@@ -740,11 +741,12 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 	yMax = math.Max(0.1, math.Ceil(yMax/0.05)*0.05)
 
 	d := reportData{
-		Title:  g.title(),
-		Camera: g.camera,
-		Lens:   g.lens,
-		Focal:  fmt.Sprintf("%g mm", g.focalMM),
-		CFA:    first.src.cfa.String(),
+		Title:   g.title(),
+		Camera:  g.camera,
+		Lens:    g.lens,
+		Focal:   fmt.Sprintf("%g mm", g.focalMM),
+		CFA:     first.src.cfa.String(),
+		Decoder: first.src.decoder,
 		Params: fmt.Sprintf("%dx oversampling, %g px segments every %g px, ROI ±%d px",
 			p.oversample, p.segmentLength, p.segmentStep, p.roiHalfHeight),
 	}

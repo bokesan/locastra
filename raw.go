@@ -1,24 +1,19 @@
 package main
 
-// Raw file support: decoding via dcraw, CFA patterns and the camera
-// configuration file.
+// Raw file support: CFA patterns, the camera configuration file and loading
+// a raw image for the analysis (the decoders are in decoder.go).
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 )
 
-// rawExtensions lists file extensions that are decoded with dcraw.
+// rawExtensions lists the file extensions of raw files.
 var rawExtensions = map[string]bool{
 	".3fr": true, ".ari": true, ".arw": true, ".bay": true, ".cr2": true, ".cr3": true,
 	".crw": true, ".dcr": true, ".dng": true, ".erf": true, ".fff": true, ".iiq": true,
@@ -39,8 +34,8 @@ type cfaPattern struct {
 
 // parseCFAPattern parses patterns written as rows separated by '/', e.g.
 // "RG/GB" or the 6x6 X-Trans "GRBGBR/BGGRGG/...". The 16-character form
-// printed by classic dcraw (8 rows of 2, e.g. "RGGBRGGBRGGBRGGB") is accepted
-// as well.
+// printed by classic dcraw and LibRaw (8 rows of 2, e.g. "RGGBRGGBRGGBRGGB")
+// is accepted as well.
 func parseCFAPattern(s string) (*cfaPattern, error) {
 	s = strings.ToUpper(strings.TrimSpace(s))
 	var rows []string
@@ -61,6 +56,21 @@ func parseCFAPattern(s string) (*cfaPattern, error) {
 			if c < 'A' || c > 'Z' {
 				return nil, fmt.Errorf("invalid CFA pattern %q: unexpected %q", s, c)
 			}
+		}
+	}
+	// Reduce to the shortest repeating set of rows ("RG/GB/RG/GB/..." from
+	// the 16-character form becomes "RG/GB").
+	for n := 1; n < len(rows); n++ {
+		if len(rows)%n != 0 {
+			continue
+		}
+		periodic := true
+		for i := n; i < len(rows) && periodic; i++ {
+			periodic = rows[i] == rows[i-n]
+		}
+		if periodic {
+			rows = rows[:n]
+			break
 		}
 	}
 	return &cfaPattern{rows: rows}, nil
@@ -169,7 +179,7 @@ func loadCameraConfigs(path string) ([]cameraConfig, error) {
 }
 
 // findCamera returns the entry whose "make model" matches the camera name
-// reported by dcraw (case-insensitively), or nil.
+// reported by the raw decoder or exiftool (case-insensitively), or nil.
 func findCamera(cfgs []cameraConfig, camera string) *cameraConfig {
 	norm := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
 	cam := norm(camera)
@@ -183,148 +193,78 @@ func findCamera(cfgs []cameraConfig, camera string) *cameraConfig {
 	return nil
 }
 
-// rawMetadata is the subset of `dcraw -i -v` output we use.
-type rawMetadata struct {
-	camera        string // make and model, e.g. "Nikon Z 7"
-	filterPattern string // e.g. "RG/GB"; empty if none
-	meta          imageMeta
-}
-
-func dcrawIdentify(path string) (*rawMetadata, error) {
-	out, err := exec.Command("dcraw", "-i", "-v", path).Output()
-	if err != nil {
-		return nil, dcrawError(err)
-	}
-	md := &rawMetadata{}
-	for _, line := range strings.Split(string(out), "\n") {
-		key, val, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		val = strings.TrimSpace(val)
-		switch strings.TrimSpace(key) {
-		case "Camera":
-			md.camera = val
-			md.meta.camera = val
-		case "Filter pattern":
-			md.filterPattern = val
-		case "ISO speed":
-			md.meta.iso = val
-		case "Shutter":
-			md.meta.exposure = strings.TrimSuffix(val, " sec") + " s"
-		case "Aperture":
-			md.meta.aperture = val
-			md.meta.fNumber = leadingFloat(val)
-		case "Focal length":
-			md.meta.focalLength = val
-			md.meta.focalMM = leadingFloat(val)
-		case "Timestamp":
-			md.meta.date = val
-		}
-	}
-	return md, nil
-}
-
-// dcrawDecode decodes the raw sensor data, undemosaiced and unscaled, by
-// streaming `dcraw -c -4 -D -t 0` into the PGM reader. "-t 0" keeps the
-// sensor orientation so that the CFA pattern applies to image coordinates.
-func dcrawDecode(path string) (*image.Gray16, error) {
-	cmd := exec.Command("dcraw", "-c", "-4", "-D", "-t", "0", path)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, dcrawError(err)
-	}
-	img, decErr := loadPNM(bufio.NewReaderSize(stdout, 1<<20))
-	io.Copy(io.Discard, stdout)
-	if err := cmd.Wait(); err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return nil, fmt.Errorf("dcraw: %s", msg)
-		}
-		return nil, dcrawError(err)
-	}
-	if decErr != nil {
-		return nil, fmt.Errorf("reading dcraw output: %w", decErr)
-	}
-	return img, nil
-}
-
-func dcrawError(err error) error {
-	if errors.Is(err, exec.ErrNotFound) {
-		return errors.New("dcraw not found in PATH (needed to decode raw files)")
-	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-		return fmt.Errorf("dcraw: %s", strings.TrimSpace(string(ee.Stderr)))
-	}
-	return fmt.Errorf("dcraw: %w", err)
-}
-
 // imageSource is a decoded raw image plus what is known about its sensor.
 type imageSource struct {
 	data        *image.Gray16 // released after the analysis
 	width       int
 	height      int
+	decoder     string // name of the raw decoder used
 	cfa         *cfaPattern
 	cfaOrigin   string  // where the CFA pattern came from
 	pixelPitch  float64 // micrometers; 0 if unknown
 	pitchOrigin string  // where the pixel pitch came from
 }
 
-// loadImageSource decodes a raw file with dcraw. The CFA pattern comes from
-// (in order of precedence) the --cfa option, the camera configuration, or
-// dcraw's metadata; files without a CFA (monochrome sensors) are rejected.
-// The pixel pitch comes from the --pitch option or the camera configuration
-// (the caller may fall back to the image metadata).
-func loadImageSource(path string, o options, cfgs []cameraConfig) (*imageSource, error) {
-	src := &imageSource{}
-	if o.pitch > 0 {
-		src.pixelPitch, src.pitchOrigin = o.pitch, "--pitch"
-	}
+// loadImageSource decodes a raw file with the first decoder of the chain
+// selected by --decoder that supports it and yields a CFA pattern. The CFA
+// pattern comes from (in order of precedence) the --cfa option, the camera
+// configuration, or the decoder's metadata; files without a CFA
+// (monochrome sensors) are rejected. The camera configuration entry is
+// looked up by the camera name the decoder reports, then by metaCamera
+// (from exiftool). The pixel pitch comes from the --pitch option or the
+// camera configuration (the caller may fall back to the image metadata).
+func loadImageSource(path, metaCamera string, o options, cfgs []cameraConfig) (*imageSource, error) {
+	var optCFA *cfaPattern
 	if o.cfa != "" {
 		p, err := parseCFAPattern(o.cfa)
 		if err != nil {
 			return nil, err
 		}
-		src.cfa, src.cfaOrigin = p, "--cfa"
+		optCFA = p
 	}
-	md, err := dcrawIdentify(path)
-	if err != nil {
-		return nil, err
-	}
-	cam := findCamera(cfgs, md.camera)
-	if src.cfa == nil {
+	var src *imageSource
+	accept := func(dec rawDecoder, md *rawMetadata) error {
+		src = &imageSource{decoder: dec.name, cfa: optCFA, cfaOrigin: "--cfa"}
+		if o.pitch > 0 {
+			src.pixelPitch, src.pitchOrigin = o.pitch, "--pitch"
+		}
+		cam := findCamera(cfgs, md.camera)
+		if cam == nil && metaCamera != "" {
+			cam = findCamera(cfgs, metaCamera)
+		}
+		if src.pixelPitch == 0 && cam != nil && cam.PixelPitch > 0 {
+			src.pixelPitch, src.pitchOrigin = cam.PixelPitch, "camera config"
+		}
+		if src.cfa != nil {
+			return nil
+		}
 		switch {
 		case cam != nil && cam.CFAPattern != "":
 			src.cfa, _ = parseCFAPattern(cam.CFAPattern)
 			src.cfaOrigin = "camera config"
 			if md.filterPattern != "" {
 				if p, err := parseCFAPattern(md.filterPattern); err == nil && p.String() != src.cfa.String() {
-					fmt.Fprintf(os.Stderr, "%s: warning: camera config CFA pattern %s differs from dcraw's %s; using %s\n",
-						path, src.cfa, p, src.cfa)
+					fmt.Fprintf(os.Stderr, "%s: warning: camera config CFA pattern %s differs from %s's %s; using %s\n",
+						path, src.cfa, dec.name, p, src.cfa)
 				}
 			}
 		case md.filterPattern != "":
 			p, err := parseCFAPattern(md.filterPattern)
 			if err != nil {
-				return nil, fmt.Errorf("dcraw filter pattern: %w", err)
+				return fmt.Errorf("%s filter pattern: %w", dec.name, err)
 			}
-			src.cfa, src.cfaOrigin = p, "dcraw"
+			src.cfa, src.cfaOrigin = p, dec.name
+		default:
+			return fmt.Errorf("%s: no color filter array pattern (monochrome sensor, or a pattern it cannot report, "+
+				"such as X-Trans); specify one with --cfa or the camera configuration", dec.name)
 		}
+		return nil
 	}
-	if src.cfa == nil {
-		return nil, errors.New("no color filter array pattern (monochrome sensor?); use --cfa to specify one")
-	}
-	if src.pixelPitch == 0 && cam != nil && cam.PixelPitch > 0 {
-		src.pixelPitch, src.pitchOrigin = cam.PixelPitch, "camera config"
-	}
-	if src.data, err = dcrawDecode(path); err != nil {
+	_, data, err := decodeRaw(path, decoderChain(o.decoder), accept)
+	if err != nil {
 		return nil, err
 	}
-	src.width, src.height = src.data.Rect.Dx(), src.data.Rect.Dy()
+	src.data = data
+	src.width, src.height = data.Rect.Dx(), data.Rect.Dy()
 	return src, nil
 }

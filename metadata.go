@@ -2,7 +2,7 @@ package main
 
 // Image metadata (camera, lens, exposure settings) for the report header
 // and for grouping images into reports. Read with exiftool when available;
-// raw files fall back to the subset that "dcraw -i -v" reports (no lens,
+// raw files fall back to the subset that the raw decoder reports (no lens,
 // no orientation).
 
 import (
@@ -46,15 +46,15 @@ func leadingFloat(s string) float64 {
 
 // readMetadata returns the metadata of each path (same order). All files
 // are read with a single exiftool run; if exiftool is unavailable, raw
-// files fall back to dcraw.
-func readMetadata(paths []string) []imageMeta {
+// files fall back to the first decoder of chain that identifies them.
+func readMetadata(paths []string, chain []rawDecoder) []imageMeta {
 	metas := make([]imageMeta, len(paths))
 	found := exiftoolMetadata(paths)
 	for i, p := range paths {
 		if m, ok := found[p]; ok {
 			metas[i] = m
 		} else if isRawFile(p) {
-			if md, err := dcrawIdentify(p); err == nil {
+			if md, err := identifyRaw(p, chain); err == nil {
 				metas[i] = md.meta
 			}
 		}
