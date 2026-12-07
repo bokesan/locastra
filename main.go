@@ -1,4 +1,4 @@
-// Command locastra is an 8x-oversampled ISO 12233 slanted-edge SFR falloff
+// Command locastra (LoCAstra) is an 8x-oversampled ISO 12233 slanted-edge SFR falloff
 // analyzer for raw camera files (derived from sfr_falloff.py). Each CFA
 // color channel and the white-balanced combination of all pixels ("Y") are
 // analyzed separately.
@@ -48,7 +48,8 @@ const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-hal
 `
 
 const help = `
-8x-oversampled ISO 12233 slanted-edge SFR falloff analyzer for raw files.
+LoCAstra: 8x-oversampled ISO 12233 slanted-edge SFR falloff analyzer for raw
+files.
 
 positional arguments:
   images                Raw image files (landscape orientation, horizontal

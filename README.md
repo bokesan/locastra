@@ -1,6 +1,6 @@
-# locastra
+# LoCAstra
 
-locastra measures how the sharpness of a camera lens changes across the
+LoCAstra measures how the sharpness of a camera lens changes across the
 image and with the aperture. It analyzes raw photos of a slanted edge
 using the ISO 12233 slanted-edge method and reports the MTF50, the spatial
 frequency at which contrast drops to 50 %, along the edge.
@@ -12,13 +12,24 @@ separately. A white-balanced combination of all pixels (Y) is analyzed as
 well. Comparing the channels shows chromatic aberrations. Comparing the
 apertures of a lens shows focus shift when stopping down.
 
+The name is a play on LoCA, longitudinal chromatic aberration, and the
+moth of the same name. The executable is called `locastra`.
+
+LoCAstra measures the **sagittal MTF only**. The edge runs horizontally
+through the image center, i.e. along the image radius, so the measured
+contrast is that of detail oriented radially (sagittal). The tangential
+(meridional) MTF, which often differs considerably toward the image
+edges, is not measured. This holds as long as the edge passes close to
+the image center; an edge far above or below it is not radial, and the
+measurement then mixes sagittal and tangential components.
+
 ## Requirements
 
 - [Go](https://go.dev/) 1.27 or later, to build the program
 - [dcraw](https://github.com/bokesan/dcraw), in `PATH`, to decode the raw
   files
 - [ExifTool](https://exiftool.org/), in `PATH` (recommended), to read the
-  camera, lens and exposure metadata. Without it, locastra falls back to
+  camera, lens and exposure metadata. Without it, LoCAstra falls back to
   the metadata reported by dcraw, which lacks the lens name and image
   orientation.
 
@@ -124,7 +135,7 @@ axis in pixels.
 ]
 ```
 
-Unless `--cameras` is given, locastra uses the first `cameras.json` found
+Unless `--cameras` is given, LoCAstra uses the first `cameras.json` found
 in:
 
 1. the current directory,

@@ -563,6 +563,7 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="LoCAstra">
 <title>{{.Title}}</title>
 <style>
   body { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #222; margin: 2em auto; max-width: 60em; padding: 0 1em; }
@@ -576,6 +577,8 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
   figure { margin: 2em 0; page-break-inside: avoid; break-inside: avoid; }
   figure svg { width: 100%; height: auto; max-width: 18cm; }
   figcaption { font-size: .85em; color: #555; }
+  footer { margin-top: 3em; font-size: .8em; color: #777; }
+  p.note { margin: 1em 0; padding: .5em .8em; background: #f3f3f3; border-left: 3px solid #999; }
   @media print { body { margin: 0; max-width: none; } }
 </style>
 </head>
@@ -589,6 +592,9 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
   <dt>CFA pattern</dt><dd>{{.CFA}}</dd>
   <dt>Analysis</dt><dd>{{.Params}}</dd>
 </dl>
+<p class="note">Sagittal MTF only: the edge runs horizontally through the
+image center, i.e. along the image radius, so all values are sagittal
+(radial detail). The tangential MTF is not measured.</p>
 
 <h2>Summary</h2>
 <table>
@@ -636,6 +642,7 @@ within ±500 px of the highest value of a ±250 px moving average.</p>
 {{.}}
 </figure>
 {{end}}
+<footer>Created with LoCAstra</footer>
 </body>
 </html>
 `))
