@@ -280,3 +280,33 @@ func TestNoNegativeZero(t *testing.T) {
 		}
 	}
 }
+
+func TestFitToData(t *testing.T) {
+	// Image width 100 px, 1 px = 1 unit; xs are positions from the left edge.
+	img := func(xs ...float64) *imageResult {
+		r := &imageResult{}
+		for _, x := range xs {
+			r.segments = append(r.segments, segment{midpoint: [2]float64{x, 0}, sfr: []*sfrResult{{}}})
+		}
+		// A segment without any result does not count.
+		r.segments = append(r.segments, segment{midpoint: [2]float64{0, 0}, sfr: []*sfrResult{nil}})
+		return r
+	}
+	images := []*imageResult{img(35, 50, 62), img(36, 64)}
+	tests := []struct {
+		center bool
+		lo, hi float64
+	}{
+		{true, -15, 15},
+		{false, 35, 64},
+	}
+	for _, tc := range tests {
+		a := xAxis{center: tc.center, width: 100}.fitToData(images)
+		if a.lo != tc.lo || a.hi != tc.hi {
+			t.Errorf("center=%v: range %g..%g, want %g..%g", tc.center, a.lo, a.hi, tc.lo, tc.hi)
+		}
+	}
+	if a := (xAxis{width: 100}).fitToData([]*imageResult{img(40)}); a.lo != 0 || a.hi != 0 {
+		t.Errorf("single position: range %g..%g, want the sensor range", a.lo, a.hi)
+	}
+}

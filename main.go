@@ -37,6 +37,7 @@ type options struct {
 	fullStops  bool
 	xOrigin    string
 	xUnit      string
+	xRange     string
 	cpuProfile string
 }
 
@@ -44,8 +45,9 @@ const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-hal
                 [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
                 [--csv] [--output-dir DIR] [--cfa CFA] [--pitch PITCH]
                 [--cameras CAMERAS] [--decoder {auto,libraw,dcraw}]
-                [--x-origin {center,left}] [--x-unit {mm,px}] [--full-stops]
-                [--jobs JOBS] [--cpuprofile FILE] [-v]
+                [--x-origin {center,left}] [--x-unit {mm,px}]
+                [--x-range {sensor,data}] [--full-stops] [--jobs JOBS]
+                [--cpuprofile FILE] [-v]
                 images [images ...]
 `
 
@@ -91,6 +93,11 @@ options:
   --x-unit {mm,px}      Unit of X positions: millimeters on the sensor
                         (default; pixels if the pixel pitch is unknown) or
                         pixels
+  --x-range {sensor,data}
+                        X range of the graphs: the full sensor width
+                        (default) or only the range with data points, the
+                        same for all graphs of a report and symmetric
+                        around the image center unless --x-origin is left
   --jobs JOBS           Number of images analyzed in parallel (default: number
                         of CPUs, at most 8)
   --cpuprofile FILE     Write a CPU profile (for "go tool pprof") to FILE
@@ -118,9 +125,9 @@ func argError(msg string) {
 // "--opt value" or "--opt=value", and may be abbreviated.
 func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
-		xOrigin: "center", xUnit: "mm", decoder: "auto", outputDir: "."}
+		xOrigin: "center", xUnit: "mm", xRange: "sensor", decoder: "auto", outputDir: "."}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--help"}
+		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--x-range", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -232,6 +239,8 @@ func parseArgs(args []string) options {
 			o.xOrigin = choice(name, val, "center", "left")
 		case "--x-unit":
 			o.xUnit = choice(name, val, "mm", "px")
+		case "--x-range":
+			o.xRange = choice(name, val, "sensor", "data")
 		case "--jobs":
 			o.jobs = parseInt(name, val)
 			if o.jobs < 1 {
@@ -701,7 +710,7 @@ func main() {
 			path = filepath.Join(o.outputDir, reportFileName(g, ".csv"))
 			backup, unchanged, err = writeFileWithBackup(path, groupCSV(g))
 		} else {
-			ropts := reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm"}
+			ropts := reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm", xData: o.xRange == "data"}
 			path, backup, unchanged, err = writeReport(o.outputDir, g, params, ropts)
 		}
 		if err != nil {

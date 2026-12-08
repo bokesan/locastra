@@ -118,6 +118,7 @@ file is left as it is.
 | `--full-stops` | Include only the smallest and largest f-number of each lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11, ...) in between; useful for series taken in 1/3 stops |
 | `--x-origin center\|left` | Origin of X positions (graphs and peak positions): the image center (default) or the left image edge |
 | `--x-unit mm\|px` | Unit of X positions: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
+| `--x-range sensor\|data` | X range of the graphs: the full sensor width (default) or only the range with data points. The range is the same for all graphs of a report and, unless `--x-origin left` is given, symmetric around the image center |
 | `--cameras FILE` | Camera configuration file (default: see [Camera configuration](#camera-configuration)) |
 | `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or the raw decoder) |
 | `--decoder auto\|libraw\|dcraw` | Raw decoder (default: `auto`, see [Raw decoding](#raw-decoding)) |

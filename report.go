@@ -170,6 +170,7 @@ var svgPreamble = regexp.MustCompile(`(?s)^.*?(<svg)`)
 type reportOptions struct {
 	xCenter bool // X axis origin at the image center instead of the left edge
 	xMM     bool // X axis in millimeters (if the pixel pitch is known)
+	xData   bool // X axis covers only the data points instead of the sensor
 }
 
 // xAxis maps sensor X coordinates (pixels) to graph X positions.
@@ -177,6 +178,8 @@ type xAxis struct {
 	center  bool
 	mmPerPx float64 // 0: axis in pixels
 	width   float64 // image width in pixels
+	// Graph X range; if both are 0, the full sensor width.
+	lo, hi float64
 }
 
 // newXAxis returns the X axis for images like r. Millimeters fall back to
@@ -186,6 +189,32 @@ func newXAxis(o reportOptions, r *imageResult) xAxis {
 	if o.xMM && r.src.pixelPitch > 0 {
 		a.mmPerPx = r.src.pixelPitch / 1000
 	}
+	return a
+}
+
+// fitToData restricts the X range of a to the data points of all images,
+// symmetric around 0 if the origin is the image center.
+func (a xAxis) fitToData(images []*imageResult) xAxis {
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, r := range images {
+		for _, s := range r.segments {
+			for _, res := range s.sfr {
+				if res != nil {
+					x := a.pos(s.midpoint[0])
+					lo, hi = math.Min(lo, x), math.Max(hi, x)
+					break
+				}
+			}
+		}
+	}
+	if lo >= hi {
+		return a // fewer than two distinct positions: keep the sensor range
+	}
+	if a.center {
+		lim := math.Max(-lo, hi)
+		lo, hi = -lim, lim
+	}
+	a.lo, a.hi = lo, hi
 	return a
 }
 
@@ -218,6 +247,9 @@ func (a xAxis) label() string {
 func (a xAxis) setup(p *plot.Plot) {
 	p.X.Label.Text = a.label()
 	p.X.Min, p.X.Max = a.pos(0), a.pos(a.width)
+	if a.lo != 0 || a.hi != 0 {
+		p.X.Min, p.X.Max = a.lo, a.hi
+	}
 	if a.mmPerPx > 0 {
 		p.X.Tick.Marker = stepTicker{step: 5, minor: 5}
 	} else {
@@ -294,6 +326,21 @@ func (a xAxis) origin() string {
 		return "relative to the image center"
 	}
 	return "from the left image edge"
+}
+
+// settings describes the X axis of the graphs and the options selecting
+// it, for the report header.
+func (a xAxis) settings() string {
+	origin := "--x-origin left"
+	if a.center {
+		origin = "--x-origin center"
+	}
+	s := fmt.Sprintf("X in %s (--x-unit %s, %s)", a.description(), a.unit(), origin)
+	if a.lo != 0 || a.hi != 0 {
+		return s + fmt.Sprintf("; X range %s to %s %s, covering the data points (--x-range data)",
+			a.format(a.lo), a.format(a.hi), a.unit())
+	}
+	return s + "; X range covering the full sensor width (--x-range sensor)"
 }
 
 // description explains the X values for the report text.
@@ -570,7 +617,7 @@ type reportData struct {
 	Rows                                                    []reportRow
 	Graphs                                                  []reportGraph
 	FocusGraphs                                             []template.HTML
-	XDescription                                            string
+	XDescription, GraphSettings                             string
 }
 
 var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
@@ -607,6 +654,7 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
   <dt>CFA pattern</dt><dd>{{.CFA}}</dd>
   <dt>Raw decoder</dt><dd>{{.Decoder}}</dd>
   <dt>Analysis</dt><dd>{{.Params}}</dd>
+  <dt>Graphs</dt><dd>{{.GraphSettings}}</dd>
 </dl>
 <p class="note">Sagittal MTF only: the edge runs horizontally through the
 image center, i.e. along the image radius, so all values are sagittal
@@ -730,6 +778,9 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 	}
 	first := g.images[0]
 	ax := newXAxis(o, first)
+	if o.xData {
+		ax = ax.fitToData(g.images)
+	}
 
 	// Common Y range for all graphs of the report.
 	yMax := 0.0
@@ -811,6 +862,7 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 		d.FocusGraphs = append(d.FocusGraphs, svg)
 	}
 	d.XDescription = ax.description()
+	d.GraphSettings = ax.settings()
 
 	var buf bytes.Buffer
 	if err := reportTemplate.Execute(&buf, d); err != nil {
