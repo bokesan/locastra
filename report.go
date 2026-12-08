@@ -871,7 +871,7 @@ within ±500 px of the highest value of a ±250 px moving average.</p>
 {{end}}{{else}}<p class="note">Focus shift information is not available
 for just one aperture.</p>
 {{end}}
-<footer>Created with LoCAstra</footer>
+<footer>Created with LoCAstra version ` + version + `</footer>
 </body>
 </html>
 ` + fieldCurvatureNote))

@@ -903,7 +903,7 @@ change of the field curvature when stopping down (see the note above).</p>
 </tr>
 {{end}}</tbody>
 </table>
-<footer>Created with LoCAstra</footer>
+<footer>Created with LoCAstra version ` + version + `</footer>
 </body>
 </html>
 ` + fieldCurvatureNote))

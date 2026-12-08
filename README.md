@@ -158,6 +158,7 @@ file is left as it is.
 | `--pitch UM` | Pixel pitch in micrometers; adds lp/mm values (default: from the camera configuration or the EXIF focal plane resolution) |
 | `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8) |
 | `-v`, `--verbose` | Also print the MTF50 of every edge segment |
+| `-V`, `--version` | Show the program version and exit |
 | `--seg-len PX` | Length of the edge segments (default: 200) |
 | `--step PX` | Distance between segment starts (default: 50). Smaller steps give denser, smoother-looking curves, but no additional precision: overlapping segments share most of their pixels |
 | `--roi-half-h PX` | Half-height of the analyzed region across the edge (default: 32) |

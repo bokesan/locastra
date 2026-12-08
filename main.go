@@ -18,6 +18,10 @@ import (
 	"time"
 )
 
+// version is the program version: the minor number is incremented for
+// enhancements, the patch number for small fixes.
+const version = "0.1.0"
+
 type options struct {
 	images     []string
 	segLen     float64
@@ -51,7 +55,7 @@ const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-hal
                 [--x-origin {center,left}] [--x-unit {mm,px}]
                 [--x-range {sensor,data}] [--compare {lens,camera}]
                 [--align {none,peak}] [--apertures LIST] [--full-stops]
-                [--jobs JOBS] [--cpuprofile FILE] [-v]
+                [--jobs JOBS] [--cpuprofile FILE] [-v] [-V]
                 images [images ...]
 `
 
@@ -116,6 +120,7 @@ options:
                         lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11,
                         ...) in between
   -v, --verbose         Also print the MTF50 of every edge segment
+  -V, --version         show the program's version number and exit
 
 One output file is written per camera, lens and focal length: by default an
 HTML report with one graph per f-number, with --csv a CSV file. With
@@ -140,7 +145,7 @@ func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
 		xOrigin: "center", xUnit: "mm", xRange: "sensor", align: "none", decoder: "auto", outputDir: "."}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--x-range", "--compare", "--align", "--apertures", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--help"}
+		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--x-range", "--compare", "--align", "--apertures", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--version", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -169,6 +174,10 @@ func parseArgs(args []string) options {
 		if a == "-v" {
 			o.verbose = true
 			continue
+		}
+		if a == "-V" {
+			fmt.Println("locastra " + version)
+			os.Exit(0)
 		}
 		if a == "-h" {
 			fmt.Print(usage + help)
@@ -200,6 +209,10 @@ func parseArgs(args []string) options {
 		name := matches[0]
 		if name == "--help" {
 			fmt.Print(usage + help)
+			os.Exit(0)
+		}
+		if name == "--version" {
+			fmt.Println("locastra " + version)
 			os.Exit(0)
 		}
 		if name == "--verbose" || name == "--full-stops" || name == "--csv" {
