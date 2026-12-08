@@ -77,23 +77,11 @@ The images must be raw files that LibRaw or dcraw can decode (`.nef`,
 taken in landscape orientation. Each image should show one
 near-horizontal edge (within ±25°).
 
-Analyze images and print a text report:
+Create HTML reports for a series of shots in the directory `reports`
+(without `--output-dir`, in the current directory):
 
 ```sh
-locastra --cameras cameras.json *.NEF
-```
-
-Like the HTML reports (see below), the text report groups the images by
-camera, lens and focal length. For each group it lists, per f-number, the
-peak MTF50 of each channel, the axial chromatic aberration (offsets of the
-R, G and B peaks from the Y peak along the tilted edge) and the focus
-shift (peak positions). `-v` additionally prints the MTF50 of every edge
-segment.
-
-Create HTML reports for a series of shots:
-
-```sh
-locastra --cameras cameras.json --report reports/ *.NEF
+locastra --cameras cameras.json --output-dir reports *.NEF
 ```
 
 The images are grouped by camera, lens and focal length, and one report
@@ -107,8 +95,14 @@ is written per group. Each report contains:
   With a tilted target, a focus shift moves the peak of the curve
   sideways; the legend gives the peak position for each f-number.
 
+With `--csv`, a CSV file with the MTF data of all segments and channels
+is written per group instead of the HTML report, named like the report
+but with the extension `.csv`.
+
 Each combination of camera, lens, focal length and f-number may occur
-only once among the input images. Otherwise no report is generated.
+only once among the input images, and every image must yield a result.
+Otherwise no output is written. `-v` additionally prints the MTF50 of
+every edge segment of each image.
 
 Existing report and CSV files are not lost: before an output file is
 replaced, the previous version is renamed to the same name with `~`
@@ -119,11 +113,11 @@ file is left as it is.
 
 | Option | Description |
 |---|---|
-| `--report DIR` | Write HTML reports into `DIR` |
+| `--output-dir DIR` | Directory for the output files (default: the current directory) |
+| `--csv` | Write CSV files with the MTF data of all segments and channels instead of HTML reports |
 | `--full-stops` | Include only the smallest and largest f-number of each lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11, ...) in between; useful for series taken in 1/3 stops |
 | `--x-origin center\|left` | Origin of X positions (graphs and peak positions): the image center (default) or the left image edge |
 | `--x-unit mm\|px` | Unit of X positions: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
-| `--csv FILE` | Write the MTF data of all segments and channels as CSV |
 | `--cameras FILE` | Camera configuration file (default: see [Camera configuration](#camera-configuration)) |
 | `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or the raw decoder) |
 | `--decoder auto\|libraw\|dcraw` | Raw decoder (default: `auto`, see [Raw decoding](#raw-decoding)) |
@@ -233,5 +227,5 @@ may be shifted if the two decoders crop differently.
    stops, as you like) without changing the focus. When comparing lenses,
    do not move the camera when changing lenses.
 9. **Analysis.** Pass all images of the session to a single `locastra`
-   invocation, e.g. `locastra --report reports/ *.NEF`, and look at the
+   invocation, e.g. `locastra --output-dir reports *.NEF`, and look at the
    reports.

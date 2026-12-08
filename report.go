@@ -539,16 +539,16 @@ func lensNamesFocalLength(lens string, focalMM float64) bool {
 	return regexp.MustCompile(`(?i)(?:^|[^0-9.\-])` + f + `\s?mm\b`).MatchString(lens)
 }
 
-// reportFileName derives a file name from the group's camera, lens and
-// focal length. The focal length is left out if the lens name already
-// contains it.
-func reportFileName(g *reportGroup) string {
+// reportFileName derives a file name with extension ext from the group's
+// camera, lens and focal length. The focal length is left out if the lens
+// name already contains it.
+func reportFileName(g *reportGroup, ext string) string {
 	name := g.camera + "_" + g.lens
 	if !lensNamesFocalLength(g.lens, g.focalMM) {
 		name += fmt.Sprintf("_%gmm", g.focalMM)
 	}
 	name = fileNameUnsafe.ReplaceAllString(name, "_")
-	return strings.Trim(name, "_.") + ".html"
+	return strings.Trim(name, "_.") + ext
 }
 
 type reportRow struct {
@@ -807,7 +807,7 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 	if err := reportTemplate.Execute(&buf, d); err != nil {
 		return "", "", false, err
 	}
-	path = filepath.Join(dir, reportFileName(g))
+	path = filepath.Join(dir, reportFileName(g, ".html"))
 	backup, unchanged, err = writeFileWithBackup(path, buf.Bytes())
 	return path, backup, unchanged, err
 }

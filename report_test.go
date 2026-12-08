@@ -33,7 +33,7 @@ func TestReportFileName(t *testing.T) {
 	}
 	for _, tc := range tests {
 		g := &reportGroup{camera: tc.camera, lens: tc.lens, focalMM: tc.focal}
-		if got := reportFileName(g); got != tc.want {
+		if got := reportFileName(g, ".html"); got != tc.want {
 			t.Errorf("reportFileName(%q, %q, %g) = %q, want %q", tc.camera, tc.lens, tc.focal, got, tc.want)
 		}
 	}

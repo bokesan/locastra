@@ -26,12 +26,12 @@ type options struct {
 	oversample int
 	trim       float64
 	maxAngle   float64
-	csvPath    string
+	csv        bool
 	cfa        string
 	pitch      float64
 	cameras    string
 	decoder    string
-	reportDir  string
+	outputDir  string
 	jobs       int
 	verbose    bool
 	fullStops  bool
@@ -42,8 +42,8 @@ type options struct {
 
 const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
                 [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
-                [--csv CSV] [--cfa CFA] [--pitch PITCH] [--cameras CAMERAS]
-                [--decoder {auto,libraw,dcraw}] [--report DIR]
+                [--csv] [--output-dir DIR] [--cfa CFA] [--pitch PITCH]
+                [--cameras CAMERAS] [--decoder {auto,libraw,dcraw}]
                 [--x-origin {center,left}] [--x-unit {mm,px}] [--full-stops]
                 [--jobs JOBS] [--cpuprofile FILE] [-v]
                 images [images ...]
@@ -68,7 +68,10 @@ options:
   --trim TRIM           Fraction to trim from each end (default: 0.05)
   --max-angle MAX_ANGLE
                         Max angle in degrees (default: 25.0)
-  --csv CSV             Optional CSV output path for plotting MTF falloff
+  --csv                 Write CSV files with the MTF data of all segments and
+                        channels instead of HTML reports
+  --output-dir DIR      Directory for the output files (default: the current
+                        directory)
   --cfa CFA             CFA pattern, e.g. RG/GB (default: from the camera
                         config or the raw decoder)
   --pitch PITCH         Pixel pitch in micrometers, adds lp/mm (default: from
@@ -82,8 +85,6 @@ options:
                         Raw decoder: LibRaw's unprocessed_raw and
                         raw-identify, falling back to dcraw for files LibRaw
                         cannot decode (default: auto), or only one of them
-  --report DIR          Write HTML reports into DIR: one per camera, lens and
-                        focal length, with one graph per f-number
   --x-origin {center,left}
                         Origin of X positions (graphs, peak positions): the
                         image center (default) or the left image edge
@@ -97,6 +98,9 @@ options:
                         lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11,
                         ...) in between
   -v, --verbose         Also print the MTF50 of every edge segment
+
+One output file is written per camera, lens and focal length: by default an
+HTML report with one graph per f-number, with --csv a CSV file.
 
 Raw files (.nef, .cr2, .arw, .raf, .dng, ...) are decoded, undemosaiced,
 with LibRaw's unprocessed_raw or "dcraw -c -4 -D -t 0" and analyzed per CFA
@@ -114,9 +118,9 @@ func argError(msg string) {
 // "--opt value" or "--opt=value", and may be abbreviated.
 func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
-		xOrigin: "center", xUnit: "mm", decoder: "auto"}
+		xOrigin: "center", xUnit: "mm", decoder: "auto", outputDir: "."}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--cfa", "--pitch", "--cameras", "--decoder", "--report", "--x-origin", "--x-unit", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--help"}
+		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -178,14 +182,17 @@ func parseArgs(args []string) options {
 			fmt.Print(usage + help)
 			os.Exit(0)
 		}
-		if name == "--verbose" || name == "--full-stops" {
+		if name == "--verbose" || name == "--full-stops" || name == "--csv" {
 			if hasVal {
 				argError("argument " + name + ": ignored explicit argument '" + val + "'")
 			}
-			if name == "--verbose" {
+			switch name {
+			case "--verbose":
 				o.verbose = true
-			} else {
+			case "--full-stops":
 				o.fullStops = true
+			default:
+				o.csv = true
 			}
 			continue
 		}
@@ -209,8 +216,8 @@ func parseArgs(args []string) options {
 			o.trim = parseFloat(name, val)
 		case "--max-angle":
 			o.maxAngle = parseFloat(name, val)
-		case "--csv":
-			o.csvPath = val
+		case "--output-dir":
+			o.outputDir = val
 		case "--cfa":
 			o.cfa = val
 		case "--pitch":
@@ -219,8 +226,6 @@ func parseArgs(args []string) options {
 			o.cameras = val
 		case "--decoder":
 			o.decoder = choice(name, val, "auto", "libraw", "dcraw")
-		case "--report":
-			o.reportDir = val
 		case "--cpuprofile":
 			o.cpuProfile = val
 		case "--x-origin":
@@ -411,6 +416,28 @@ func printResult(out *bufio.Writer, r *imageResult, o options) {
 	}
 }
 
+// groupCSV returns the CSV file contents (MTF data of all segments and
+// channels) of one group.
+func groupCSV(g *reportGroup) []byte {
+	header := []string{"image", "segment_idx", "channel", "mid_x", "mid_y", "signed_pos", "norm_radius",
+		"angle_deg", "mtf50_cy_px", "mtf20_cy_px", "contrast", "mtf50_lp_mm", "mtf20_lp_mm"}
+	rows := [][]string{header}
+	for _, r := range g.images {
+		rows = append(rows, csvRows(r)...)
+	}
+	var sb strings.Builder
+	for _, row := range rows {
+		for j, f := range row {
+			if j > 0 {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(csvField(f))
+		}
+		sb.WriteString("\r\n")
+	}
+	return []byte(sb.String())
+}
+
 // csvRows returns the CSV rows (one per segment and channel) of one image.
 func csvRows(r *imageResult) [][]string {
 	var rows [][]string
@@ -522,37 +549,28 @@ func main() {
 	if len(problems) > 0 {
 		fatal(problems)
 	}
-	reportMode := o.reportDir != ""
-	// In report mode the per-image tables are only shown with --verbose;
-	// otherwise the console just shows the progress.
+	// The per-image tables are only shown with --verbose; otherwise the
+	// console just shows the progress.
 	showTables := o.verbose
-	if reportMode {
-		if cfgPath != "" {
-			fmt.Fprintf(out, "Camera config: %s\n", cfgPath)
-		} else {
-			fmt.Fprintln(out, "Camera config: none found")
-		}
-		fmt.Fprintf(out, "%d raw %s\n", len(o.images), map[bool]string{true: "file", false: "files"}[len(o.images) == 1])
-		fmt.Fprint(out, "Reading metadata... ")
-		out.Flush()
+	if cfgPath != "" {
+		fmt.Fprintf(out, "Camera config: %s\n", cfgPath)
+	} else {
+		fmt.Fprintln(out, "Camera config: none found")
 	}
+	fmt.Fprintf(out, "%d raw %s\n", len(o.images), map[bool]string{true: "file", false: "files"}[len(o.images) == 1])
+	fmt.Fprint(out, "Reading metadata... ")
+	out.Flush()
 	metas := readMetadata(o.images, decoderChain(o.decoder))
-	if reportMode {
-		fmt.Fprintln(out, "done")
-		out.Flush()
-	}
+	fmt.Fprintln(out, "done")
+	out.Flush()
 	for i, m := range metas {
 		if m.portrait() {
 			problems = append(problems, fmt.Sprintf("%s: portrait orientation; only landscape images are supported", o.images[i]))
 		}
 	}
-	if o.reportDir != "" {
-		problems = append(problems, checkReportInputs(o.images, metas)...)
-	}
+	problems = append(problems, checkReportInputs(o.images, metas)...)
 	if len(problems) > 0 {
-		if o.reportDir != "" {
-			problems = append(problems, "no report generated")
-		}
+		problems = append(problems, "no output written")
 		out.Flush()
 		fatal(problems)
 	}
@@ -563,21 +581,17 @@ func main() {
 		pending[i] = &imageResult{path: o.images[i], meta: metas[i]}
 	}
 	groups := groupResults(pending)
-	if reportMode {
-		fmt.Fprintf(out, "%d %s found:\n", len(groups), map[bool]string{true: "group", false: "groups"}[len(groups) == 1])
-	}
+	fmt.Fprintf(out, "%d %s found:\n", len(groups), map[bool]string{true: "group", false: "groups"}[len(groups) == 1])
 	keep := map[string]bool{}
 	for _, g := range groups {
 		n := len(g.images)
 		images := map[bool]string{true: "image", false: "images"}[n == 1]
 		if !o.fullStops {
-			if reportMode {
-				fNums := fmt.Sprintf("f/%g", g.images[0].meta.fNumber)
-				if n > 1 {
-					fNums += fmt.Sprintf("–f/%g", g.images[n-1].meta.fNumber)
-				}
-				fmt.Fprintf(out, "  %s: %d %s (%s)\n", g.title(), n, images, fNums)
+			fNums := fmt.Sprintf("f/%g", g.images[0].meta.fNumber)
+			if n > 1 {
+				fNums += fmt.Sprintf("–f/%g", g.images[n-1].meta.fNumber)
 			}
+			fmt.Fprintf(out, "  %s: %d %s (%s)\n", g.title(), n, images, fNums)
 			continue
 		}
 		sel := selectFullStops(g.images)
@@ -586,9 +600,7 @@ func main() {
 			keep[r.path] = true
 			fNums[i] = fmt.Sprintf("f/%g", r.meta.fNumber)
 		}
-		if reportMode {
-			fmt.Fprintf(out, "  %s: %d of %d %s (%s)\n", g.title(), len(sel), n, images, strings.Join(fNums, ", "))
-		}
+		fmt.Fprintf(out, "  %s: %d of %d %s (%s)\n", g.title(), len(sel), n, images, strings.Join(fNums, ", "))
 	}
 	if o.fullStops {
 		// Analyze only the selected images.
@@ -635,15 +647,10 @@ func main() {
 			completed <- i
 		}()
 	}
-	// Progress: in report mode on stdout; otherwise stdout carries the text
-	// report, so progress goes to stderr, and only on a terminal.
+	// Progress is shown unless the per-image tables are printed.
 	var prog *progress
-	switch {
-	case showTables:
-	case reportMode:
-		prog = newProgress(out, os.Stdout, n, true)
-	default:
-		prog = newProgress(bufio.NewWriter(os.Stderr), os.Stderr, n, false)
+	if !showTables {
+		prog = newProgress(out, os.Stdout, n)
 	}
 	prog.start()
 	ready := make([]bool, n)
@@ -661,104 +668,67 @@ func main() {
 	}
 	wg.Wait()
 	prog.finish(time.Since(start))
-	if !reportMode {
-		// Text report.
-		for _, r := range results {
-			if r.err != nil && !showTables {
-				fmt.Fprintf(os.Stderr, "Error loading %s: %v\n", r.path, r.err)
-			}
-		}
-		if showTables {
-			fmt.Fprintln(out)
-		}
-		printTextReport(out, groupResults(results), reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm"})
-		out.Flush()
-	}
-	var rows [][]string
-	for _, r := range results {
-		if r.err == nil {
-			rows = append(rows, csvRows(r)...)
-		}
-	}
 
-	if o.csvPath != "" && len(rows) > 0 {
-		header := []string{"image", "segment_idx", "channel", "mid_x", "mid_y", "signed_pos", "norm_radius",
-			"angle_deg", "mtf50_cy_px", "mtf20_cy_px", "contrast", "mtf50_lp_mm", "mtf20_lp_mm"}
-		var sb strings.Builder
-		for _, row := range append([][]string{header}, rows...) {
-			for j, f := range row {
-				if j > 0 {
-					sb.WriteByte(',')
-				}
-				sb.WriteString(csvField(f))
-			}
-			sb.WriteString("\r\n")
+	var failed []string
+	var ok []*imageResult
+	for _, r := range results {
+		switch {
+		case r.err != nil:
+			failed = append(failed, fmt.Sprintf("%s: %v", r.path, r.err))
+		case len(r.segments) == 0:
+			failed = append(failed, fmt.Sprintf("%s: no valid SFR segments detected", r.path))
+		default:
+			ok = append(ok, r)
 		}
-		backup, unchanged, err := writeFileWithBackup(o.csvPath, []byte(sb.String()))
+	}
+	if len(failed) > 0 {
+		out.Flush()
+		fatal(append(failed, "no output written"))
+	}
+	if err := os.MkdirAll(o.outputDir, 0o755); err != nil {
+		out.Flush()
+		fatal([]string{err.Error()})
+	}
+	kind := "report"
+	if o.csv {
+		kind = "CSV file"
+	}
+	for _, g := range groupResults(ok) {
+		var path, backup string
+		var unchanged bool
+		var err error
+		if o.csv {
+			path = filepath.Join(o.outputDir, reportFileName(g, ".csv"))
+			backup, unchanged, err = writeFileWithBackup(path, groupCSV(g))
+		} else {
+			ropts := reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm"}
+			path, backup, unchanged, err = writeReport(o.outputDir, g, params, ropts)
+		}
 		if err != nil {
 			out.Flush()
-			fatal([]string{fmt.Sprintf("writing %s: %v", o.csvPath, err)})
+			fatal([]string{fmt.Sprintf("writing %s: %v", kind, err)})
 		}
+		images := map[bool]string{true: "image", false: "images"}[len(g.images) == 1]
 		if unchanged {
-			fmt.Fprintf(out, "Falloff data %s is unchanged\n", o.csvPath)
+			fmt.Fprintf(out, "%s %s (%d %s) is unchanged\n", strings.ToUpper(kind[:1])+kind[1:], path, len(g.images), images)
 		} else {
-			fmt.Fprintf(out, "Saved falloff data to %s%s\n", o.csvPath, backupNote(backup))
-		}
-	}
-
-	if o.reportDir != "" {
-		var failed []string
-		var ok []*imageResult
-		for _, r := range results {
-			switch {
-			case r.err != nil:
-				failed = append(failed, fmt.Sprintf("%s: %v", r.path, r.err))
-			case len(r.segments) == 0:
-				failed = append(failed, fmt.Sprintf("%s: no valid SFR segments detected", r.path))
-			default:
-				ok = append(ok, r)
-			}
-		}
-		if len(failed) > 0 {
-			out.Flush()
-			fatal(append(failed, "no report generated"))
-		}
-		if err := os.MkdirAll(o.reportDir, 0o755); err != nil {
-			out.Flush()
-			fatal([]string{err.Error()})
-		}
-		for _, g := range groupResults(ok) {
-			ropts := reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm"}
-			path, backup, unchanged, err := writeReport(o.reportDir, g, params, ropts)
-			if err != nil {
-				out.Flush()
-				fatal([]string{fmt.Sprintf("writing report: %v", err)})
-			}
-			images := map[bool]string{true: "image", false: "images"}[len(g.images) == 1]
-			if unchanged {
-				fmt.Fprintf(out, "Report %s (%d %s) is unchanged\n", path, len(g.images), images)
-			} else {
-				fmt.Fprintf(out, "Wrote report %s (%d %s)%s\n", path, len(g.images), images, backupNote(backup))
-			}
+			fmt.Fprintf(out, "Wrote %s %s (%d %s)%s\n", kind, path, len(g.images), images, backupNote(backup))
 		}
 	}
 }
 
 // progress shows how many images have been analyzed. On a terminal the
-// line is redrawn in place; otherwise only start and end are printed, or
-// nothing at all unless alwaysShow is set. A nil *progress does nothing.
+// line is redrawn in place; otherwise only start and end are printed. A
+// nil *progress does nothing.
 type progress struct {
 	out   *bufio.Writer
 	total int
 	tty   bool
 }
 
-func newProgress(out *bufio.Writer, f *os.File, total int, alwaysShow bool) *progress {
+func newProgress(out *bufio.Writer, f *os.File, total int) *progress {
 	fi, err := f.Stat()
 	tty := err == nil && fi.Mode()&os.ModeCharDevice != 0
-	if !tty && !alwaysShow {
-		return nil
-	}
 	return &progress{out: out, total: total, tty: tty}
 }
 
