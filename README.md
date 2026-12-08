@@ -141,13 +141,12 @@ file is left as it is.
 
 ### Example reports
 
-Reports for a series of shots with the Hasselblad CFV 100C/907X,
-created with `--full-stops` and the camera configuration:
+Reports for a series of shots with the Hasselblad CFV 100C/907X:
 
 - [NIKKOR-H.C 1:2.8 f=75mm](https://bokesan.github.io/locastra/examples/Hasselblad_CFV_100C_907X_NIKKOR-H.C_1_2.8_f_75mm.html)
-  (`locastra --full-stops --cameras cameras.json *.3FR`)
+  (`locastra <raw files...>`)
 - [Lens comparison of five lenses](https://bokesan.github.io/locastra/examples/Hasselblad_CFV_100C_907X_lens_comparison.html)
-  (`locastra --compare lens --full-stops --cameras cameras.json *.3FR`)
+  (`locastra --compare lens --full-stops <raw files...>`)
 
 The HTML files are in [docs/examples](docs/examples).
 
@@ -171,6 +170,7 @@ The HTML files are in [docs/examples](docs/examples).
 | `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8) |
 | `-v`, `--verbose` | Also print the MTF50 of every edge segment |
 | `-V`, `--version` | Show the program version and exit |
+| `-h`, `--help` | Show a summary of all options and exit |
 | `--seg-len PX` | Length of the edge segments (default: 200) |
 | `--step PX` | Distance between segment starts (default: 50). Smaller steps give denser, smoother-looking curves, but no additional precision: overlapping segments share most of their pixels |
 | `--roi-half-h PX` | Half-height of the analyzed region across the edge (default: 32) |
