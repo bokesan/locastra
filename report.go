@@ -646,7 +646,9 @@ along the edge. Both may refer to points a few segments apart.</p>
 <p>The legends give the offset (Δ) of the R, G and B peaks from the Y
 peak. Since the target is tilted, a peak's position corresponds to a focus
 distance, so these offsets show axial (longitudinal) chromatic aberration.
-See the focus-shift graphs for how peak positions are determined.</p>
+{{if .FocusGraphs}}See the focus-shift graphs for how peak positions are determined.{{else}}A
+peak's position is the vertex of a parabola fitted to the segments within
+±500 px of the highest value of a ±250 px moving average.{{end}}</p>
 {{range .Graphs}}<figure>
 {{.SVG}}
 <figcaption>{{.FNumber}} — {{.File}} ({{.Settings}}){{if .WB}}. {{.WB}}{{end}}</figcaption>
@@ -654,7 +656,7 @@ See the focus-shift graphs for how peak positions are determined.</p>
 {{end}}
 
 <h2>Focus shift</h2>
-<p>MTF50 of each channel for all apertures, from the widest (blue) to the
+{{if .FocusGraphs}}<p>MTF50 of each channel for all apertures, from the widest (blue) to the
 smallest (red); full stops are drawn as solid lines, intermediate stops
 dashed. The test target is tilted (usually the left end of the edge is
 closest to the camera), so a focus shift when stopping down moves the peak
@@ -665,6 +667,8 @@ within ±500 px of the highest value of a ±250 px moving average.</p>
 {{range .FocusGraphs}}<figure>
 {{.}}
 </figure>
+{{end}}{{else}}<p class="note">Focus shift information is not available
+for just one aperture.</p>
 {{end}}
 <footer>Created with LoCAstra</footer>
 </body>
@@ -794,7 +798,12 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 		})
 	}
 
+	// Focus shift needs at least two apertures (each f-number occurs only
+	// once per group).
 	for c := range first.channels {
+		if len(g.images) < 2 {
+			break
+		}
 		svg, err := focusShiftGraph(g, c, ax, yMax)
 		if err != nil {
 			return "", "", false, err
