@@ -95,6 +95,36 @@ is written per group. Each report contains:
   With a tilted target, a focus shift moves the peak of the curve
   sideways; the legend gives the peak position for each f-number.
 
+With `--compare lens`, one comparison report per camera is written
+instead, comparing all lenses (and focal lengths) taken with it; with
+`--compare camera`, one per lens and focal length, comparing all cameras
+it was used on:
+
+```sh
+locastra --compare lens --apertures 2.8,4,5.6,8 --output-dir reports *.3FR
+```
+
+A comparison report contains:
+
+- summary tables with the peak MTF50 Y of each lens or camera at its
+  widest aperture and at every aperture that at least two of them share
+  (the best value in bold),
+- the peak MTF50 by aperture, for Y and each color channel, with one line
+  per lens or camera,
+- the axial CA by aperture: the offset of the R, G and B peaks from the Y
+  peak,
+- one graph per shared aperture (and one for each lens wide open) with the
+  MTF50 Y curves of all lenses or cameras; with `--align peak`, the curves
+  are shifted so that their peaks are at 0, comparing the sharp zones
+  independently of where each lens was focused,
+- the focus shift: the Y peak positions at the widest and the smallest
+  aperture.
+
+Lenses on one camera are compared in cycles/pixel (and lp/mm, if the
+pixel pitch is known). Cameras are compared in lp/mm, so the pixel pitch
+of every camera must be known, from the camera configuration or the EXIF
+data (`--pitch` cannot be used for this).
+
 With `--csv`, a CSV file with the MTF data of all segments and channels
 is written per group instead of the HTML report, named like the report
 but with the extension `.csv`.
@@ -115,6 +145,9 @@ file is left as it is.
 |---|---|
 | `--output-dir DIR` | Directory for the output files (default: the current directory) |
 | `--csv` | Write CSV files with the MTF data of all segments and channels instead of HTML reports |
+| `--compare lens\|camera` | Write comparison reports: of all lenses per camera, or of all cameras per lens and focal length |
+| `--align none\|peak` | Comparison reports: shift the MTF50 curves so that their Y peaks are at 0 (default: `none`) |
+| `--apertures LIST` | Include only these f-numbers, e.g. `2.8,5.6,8` |
 | `--full-stops` | Include only the smallest and largest f-number of each lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11, ...) in between; useful for series taken in 1/3 stops |
 | `--x-origin center\|left` | Origin of X positions (graphs and peak positions): the image center (default) or the left image edge |
 | `--x-unit mm\|px` | Unit of X positions: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |

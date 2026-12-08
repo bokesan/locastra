@@ -127,6 +127,20 @@ func isFullStop(fNumber float64) bool {
 	return math.Abs(stops-math.Round(stops)) <= 1.0/8
 }
 
+// selectApertures returns the images taken at one of the f-numbers.
+func selectApertures(images []*imageResult, fNumbers []float64) []*imageResult {
+	var sel []*imageResult
+	for _, r := range images {
+		for _, f := range fNumbers {
+			if math.Abs(stops(r.meta.fNumber)-stops(f)) < 1e-6 {
+				sel = append(sel, r)
+				break
+			}
+		}
+	}
+	return sel
+}
+
 // selectFullStops returns the images of the group (sorted by f-number)
 // taken at the smallest and largest f-number or at a full stop.
 func selectFullStops(images []*imageResult) []*imageResult {
@@ -171,6 +185,7 @@ type reportOptions struct {
 	xCenter bool // X axis origin at the image center instead of the left edge
 	xMM     bool // X axis in millimeters (if the pixel pitch is known)
 	xData   bool // X axis covers only the data points instead of the sensor
+	align   bool // comparison overlays: curves shifted to put the Y peak at 0
 }
 
 // xAxis maps sensor X coordinates (pixels) to graph X positions.
@@ -412,6 +427,24 @@ func renderSVG(p *plot.Plot, legend *plot.Legend) (template.HTML, error) {
 		p.Draw(draw.Crop(dc, 0, -lw, 0, 0))
 		legend.Draw(draw.Crop(dc, w-lw, 0, 0, 0))
 	}
+	return encodeSVG(c)
+}
+
+// renderSVGLegendBelow renders the plot as inline SVG, with the legend in
+// a strip below the plot (for long labels).
+func renderSVGLegendBelow(p *plot.Plot, legend *plot.Legend) (template.HTML, error) {
+	const w, h = 18 * vg.Centimeter, 10 * vg.Centimeter
+	lh := legend.Rectangle(draw.New(vgsvg.New(w, h))).Size().Y + vg.Points(14)
+	c := vgsvg.New(w, h+lh)
+	dc := draw.New(c)
+	p.Draw(draw.Crop(dc, 0, 0, lh, 0))
+	legend.Top, legend.Left = true, true
+	legend.Draw(draw.Crop(dc, vg.Points(40), 0, vg.Points(4), -h-vg.Points(6)))
+	return encodeSVG(c)
+}
+
+// encodeSVG returns the SVG drawn on c, for inclusion in HTML.
+func encodeSVG(c *vgsvg.Canvas) (template.HTML, error) {
 	var buf bytes.Buffer
 	if _, err := c.WriteTo(&buf); err != nil {
 		return "", err
@@ -568,6 +601,103 @@ func focusShiftGraph(g *reportGroup, c int, ax xAxis, yMax float64) (template.HT
 	return renderSVG(p, &legend)
 }
 
+// stops returns the f-number in stops above f/1. Nominal f-numbers are
+// rounded (11 for 11.3, 13 for 12.7), so values within 0.1 stop of a
+// sixth stop (which covers third and half stops) are moved onto it.
+func stops(fNumber float64) float64 {
+	s := 2 * math.Log2(fNumber)
+	if snapped := math.Round(s*6) / 6; math.Abs(s-snapped) <= 0.1 {
+		return snapped
+	}
+	return s
+}
+
+// nominalFNumbers are the conventional names of the full stops from f/1.
+var nominalFNumbers = []string{"1", "1.4", "2", "2.8", "4", "5.6", "8", "11", "16", "22", "32", "45", "64", "90", "128"}
+
+// fStopTicker places ticks on an axis in stops (see stops): labeled ones
+// at the full stops, unlabeled ones at the third stops in between. If the
+// axis covers fewer than two full stops, the f-numbers in extra are
+// labeled, too.
+type fStopTicker struct {
+	extra []float64
+}
+
+func (t fStopTicker) Ticks(lo, hi float64) []plot.Tick {
+	label := func(k int) string {
+		if k >= 0 && k < len(nominalFNumbers) {
+			return nominalFNumbers[k]
+		}
+		return strconv.FormatFloat(math.Pow(2, float64(k)/2), 'g', 2, 64)
+	}
+	var ticks []plot.Tick
+	full := 0
+	for k := math.Ceil(lo*3 - 1e-9); k <= hi*3+1e-9; k++ {
+		tk := plot.Tick{Value: k / 3}
+		if int(k)%3 == 0 {
+			tk.Label = "f/" + label(int(k)/3)
+			full++
+		}
+		ticks = append(ticks, tk)
+	}
+	if full < 2 {
+		for _, f := range t.extra {
+			if s := stops(f); s >= lo && s <= hi && !isFullStop(f) {
+				ticks = append(ticks, plot.Tick{Value: s, Label: fmt.Sprintf("f/%g", f)})
+			}
+		}
+	}
+	return ticks
+}
+
+// apertureGraph plots the peak MTF50 of each channel over the f-number.
+func apertureGraph(g *reportGroup, yMax float64) (template.HTML, error) {
+	p := plot.New()
+	p.Title.Text = "Peak MTF50 by aperture"
+	p.Title.TextStyle.Font.Size = vg.Points(14)
+	setupMTFAxis(p, yMax)
+	p.Y.Label.Text = "Peak MTF50 (cycles/pixel)"
+	p.X.Label.Text = "Aperture"
+	var fNums []float64
+	for _, r := range g.images {
+		fNums = append(fNums, r.meta.fNumber)
+	}
+	// Pad by 1/3 stop, so that the outermost points are not on the frame.
+	p.X.Min, p.X.Max = stops(fNums[0])-1.0/3, stops(fNums[len(fNums)-1])+1.0/3
+	p.X.Tick.Marker = fStopTicker{extra: fNums}
+	p.Add(plotter.NewGrid())
+
+	legend := plot.NewLegend()
+	legend.Top = true
+	legend.Left = true
+	legend.ThumbnailWidth = vg.Points(18)
+	legend.Padding = vg.Points(2.5)
+	for c, ch := range g.images[0].channels {
+		var pts plotter.XYs
+		for _, r := range g.images {
+			if peak, n := peakMTF50(r, c); n > 0 {
+				pts = append(pts, plotter.XY{X: stops(r.meta.fNumber), Y: peak})
+			}
+		}
+		if len(pts) == 0 {
+			continue
+		}
+		line, points, err := plotter.NewLinePoints(pts)
+		if err != nil {
+			return "", err
+		}
+		col := channelColor(ch.name, c)
+		line.Color = col
+		line.Width = vg.Points(1.5)
+		points.Color = col
+		points.Shape = draw.CircleGlyph{}
+		points.Radius = vg.Points(2.5)
+		p.Add(line, points)
+		legend.Add(ch.name, line, points)
+	}
+	return renderSVG(p, &legend)
+}
+
 func init() {
 	plot.DefaultFont = font.Font{Typeface: "Liberation", Variant: "Sans"}
 	plotter.DefaultFont = plot.DefaultFont
@@ -617,17 +747,25 @@ type reportData struct {
 	Rows                                                    []reportRow
 	Graphs                                                  []reportGraph
 	FocusGraphs                                             []template.HTML
+	ApertureGraph                                           template.HTML
 	XDescription, GraphSettings                             string
 }
 
-var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="generator" content="LoCAstra">
-<title>{{.Title}}</title>
-<style>
+// fieldCurvatureNote defines the template "fieldCurvature", included in all
+// HTML reports: a warning that peak positions assume a flat field. Its
+// argument tells whether the report has aligned curves.
+const fieldCurvatureNote = `{{define "fieldCurvature"}}<p class="note"><strong>Field curvature:</strong> all results based on the
+position of the peaks (axial CA, focus shift, the peak positions in the
+graph legends{{if .}}, the aligned curves{{end}}) assume that the lens
+has a flat field, so that the position along the tilted edge depends only
+on the focus distance. No real lens has a flat field, and older designs in
+particular often show considerable field curvature, sometimes
+mustache-shaped, which can even produce several peaks. Field curvature
+moves the peaks, too, so take these results with a big grain of salt.</p>
+{{end}}`
+
+// reportStyle is the style sheet of all HTML reports.
+const reportStyle = `<style>
   body { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #222; margin: 2em auto; max-width: 60em; padding: 0 1em; }
   h1 { font-size: 1.5em; margin-bottom: .3em; }
   table { border-collapse: collapse; margin: 1em 0; font-size: .9em; }
@@ -643,7 +781,16 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
   p.note { margin: 1em 0; padding: .5em .8em; background: #f3f3f3; border-left: 3px solid #999; }
   @media print { body { margin: 0; max-width: none; } }
 </style>
-</head>
+`
+
+var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="LoCAstra">
+<title>{{.Title}}</title>
+` + reportStyle + `</head>
 <body>
 <h1>{{.Title}}</h1>
 <dl class="info">
@@ -665,7 +812,7 @@ not a sensor channel: it uses all photosites, with the R and B values
 scaled to match the G values (white balance, given in the graph captions).
 It shows the sharpness of the combined image, so it is typically somewhat
 lower than the best color channel because of chromatic aberration.</p>
-
+{{template "fieldCurvature" false}}
 <h2>Summary</h2>
 <table>
 <thead><tr>
@@ -681,9 +828,13 @@ lower than the best color channel because of chromatic aberration.</p>
 </tr>
 {{end}}</tbody>
 </table>
-<p>Peak MTF50: the highest MTF50 along the edge, in cycles/pixel. To
+{{if .ApertureGraph}}<figure>
+{{.ApertureGraph}}
+</figure>
+{{end}}<p>Peak MTF50: the highest MTF50 along the edge, in cycles/pixel. To
 suppress single outliers, it is taken from the running median of 3
-neighboring segments.</p>
+neighboring segments.{{if .ApertureGraph}} The graph shows it for each
+channel over the aperture, on a scale of stops.{{end}}</p>
 <p>The peak height (here) and the peak positions (in the graph legends)
 are estimated separately, each with a method suited to it: the running
 median keeps the full height of narrow peaks, while the parabola fit used
@@ -693,7 +844,8 @@ along the edge. Both may refer to points a few segments apart.</p>
 <h2>MTF50 across the image</h2>
 <p>The legends give the offset (Δ) of the R, G and B peaks from the Y
 peak. Since the target is tilted, a peak's position corresponds to a focus
-distance, so these offsets show axial (longitudinal) chromatic aberration.
+distance, so these offsets show axial (longitudinal) chromatic aberration,
+although field curvature affects them, too (see the note above).
 {{if .FocusGraphs}}See the focus-shift graphs for how peak positions are determined.{{else}}A
 peak's position is the vertex of a parabola fitted to the segments within
 ±500 px of the highest value of a ±250 px moving average.{{end}}</p>
@@ -708,7 +860,8 @@ peak's position is the vertex of a parabola fitted to the segments within
 smallest (red); full stops are drawn as solid lines, intermediate stops
 dashed. The test target is tilted (usually the left end of the edge is
 closest to the camera), so a focus shift when stopping down moves the peak
-along the X axis.</p>
+along the X axis. So does a change of the field curvature when stopping
+down (see the note above).</p>
 <p>The legends give the position of each curve's peak, in
 {{.XDescription}}. It is the vertex of a parabola fitted to the segments
 within ±500 px of the highest value of a ±250 px moving average.</p>
@@ -721,7 +874,7 @@ for just one aperture.</p>
 <footer>Created with LoCAstra</footer>
 </body>
 </html>
-`))
+` + fieldCurvatureNote))
 
 // peakMTF50 returns a robust maximum of the MTF50 of channel c along the
 // edge, and the number of segments with a value for the channel.
@@ -849,8 +1002,15 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 		})
 	}
 
-	// Focus shift needs at least two apertures (each f-number occurs only
+	// The aperture graph and the focus shift need at least two apertures (each f-number occurs only
 	// once per group).
+	if len(g.images) > 1 {
+		svg, err := apertureGraph(g, yMax)
+		if err != nil {
+			return "", "", false, err
+		}
+		d.ApertureGraph = svg
+	}
 	for c := range first.channels {
 		if len(g.images) < 2 {
 			break

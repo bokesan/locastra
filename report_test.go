@@ -310,3 +310,32 @@ func TestFitToData(t *testing.T) {
 		t.Errorf("single position: range %g..%g, want the sensor range", a.lo, a.hi)
 	}
 }
+
+func TestFStopTicker(t *testing.T) {
+	labels := func(ticks []plot.Tick) []string {
+		var l []string
+		for _, tk := range ticks {
+			if tk.Label != "" {
+				l = append(l, tk.Label)
+			}
+		}
+		return l
+	}
+	tests := []struct {
+		lo, hi float64 // f-numbers
+		extra  []float64
+		want   string
+	}{
+		{1.8, 11, nil, "f/2 f/2.8 f/4 f/5.6 f/8 f/11"},
+		{1.4, 1.4, nil, "f/1.4"},
+		{6.3, 13, nil, "f/8 f/11"},
+		// Fewer than two full stops: the measured f-numbers are labeled, too.
+		{2.4, 3.5, []float64{2.5, 2.8, 3.2}, "f/2.8 f/2.5 f/3.2"},
+	}
+	for _, tc := range tests {
+		ticks := fStopTicker{extra: tc.extra}.Ticks(stops(tc.lo), stops(tc.hi))
+		if got := strings.Join(labels(ticks), " "); got != tc.want {
+			t.Errorf("f/%g–f/%g: labels %q, want %q", tc.lo, tc.hi, got, tc.want)
+		}
+	}
+}

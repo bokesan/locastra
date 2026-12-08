@@ -38,6 +38,9 @@ type options struct {
 	xOrigin    string
 	xUnit      string
 	xRange     string
+	compare    string
+	apertures  []float64
+	align      string
 	cpuProfile string
 }
 
@@ -46,8 +49,9 @@ const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-hal
                 [--csv] [--output-dir DIR] [--cfa CFA] [--pitch PITCH]
                 [--cameras CAMERAS] [--decoder {auto,libraw,dcraw}]
                 [--x-origin {center,left}] [--x-unit {mm,px}]
-                [--x-range {sensor,data}] [--full-stops] [--jobs JOBS]
-                [--cpuprofile FILE] [-v]
+                [--x-range {sensor,data}] [--compare {lens,camera}]
+                [--align {none,peak}] [--apertures LIST] [--full-stops]
+                [--jobs JOBS] [--cpuprofile FILE] [-v]
                 images [images ...]
 `
 
@@ -98,6 +102,13 @@ options:
                         (default) or only the range with data points, the
                         same for all graphs of a report and symmetric
                         around the image center unless --x-origin is left
+  --compare {lens,camera}
+                        Write comparison reports instead: of all lenses per
+                        camera, or of all cameras per lens and focal length
+  --align {none,peak}   Comparison reports: shift the MTF50 curves of the
+                        lenses or cameras so that their Y peaks are at 0
+                        (default: none)
+  --apertures LIST      Include only these f-numbers, e.g. 2.8,5.6,8
   --jobs JOBS           Number of images analyzed in parallel (default: number
                         of CPUs, at most 8)
   --cpuprofile FILE     Write a CPU profile (for "go tool pprof") to FILE
@@ -107,7 +118,9 @@ options:
   -v, --verbose         Also print the MTF50 of every edge segment
 
 One output file is written per camera, lens and focal length: by default an
-HTML report with one graph per f-number, with --csv a CSV file.
+HTML report with one graph per f-number, with --csv a CSV file. With
+--compare, one HTML report is written per compared camera (lenses) or lens
+(cameras).
 
 Raw files (.nef, .cr2, .arw, .raf, .dng, ...) are decoded, undemosaiced,
 with LibRaw's unprocessed_raw or "dcraw -c -4 -D -t 0" and analyzed per CFA
@@ -125,9 +138,9 @@ func argError(msg string) {
 // "--opt value" or "--opt=value", and may be abbreviated.
 func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
-		xOrigin: "center", xUnit: "mm", xRange: "sensor", decoder: "auto", outputDir: "."}
+		xOrigin: "center", xUnit: "mm", xRange: "sensor", align: "none", decoder: "auto", outputDir: "."}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--x-range", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--help"}
+		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--x-range", "--compare", "--align", "--apertures", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -241,6 +254,20 @@ func parseArgs(args []string) options {
 			o.xUnit = choice(name, val, "mm", "px")
 		case "--x-range":
 			o.xRange = choice(name, val, "sensor", "data")
+		case "--compare":
+			o.compare = choice(name, val, "lens", "camera")
+		case "--align":
+			o.align = choice(name, val, "none", "peak")
+		case "--apertures":
+			o.apertures = nil
+			for _, f := range strings.Split(val, ",") {
+				f = strings.TrimPrefix(strings.TrimSpace(f), "f/")
+				v := parseFloat(name, f)
+				if v <= 0 {
+					argError(fmt.Sprintf("argument %s: invalid f-number: '%s'", name, f))
+				}
+				o.apertures = append(o.apertures, v)
+			}
 		case "--jobs":
 			o.jobs = parseInt(name, val)
 			if o.jobs < 1 {
@@ -250,6 +277,15 @@ func parseArgs(args []string) options {
 	}
 	if len(o.images) == 0 {
 		argError("the following arguments are required: images")
+	}
+	if o.compare != "" && o.csv {
+		argError("argument --compare: not allowed with argument --csv")
+	}
+	if o.align != "none" && o.compare == "" {
+		argError("argument --align: only allowed with argument --compare")
+	}
+	if o.compare == "camera" && o.pitch > 0 {
+		argError("argument --pitch: not allowed with --compare camera (the cameras' pixel pitches differ)")
 	}
 	return o
 }
@@ -583,19 +619,20 @@ func main() {
 		out.Flush()
 		fatal(problems)
 	}
-	// Group the images (camera, lens, focal length); with --full-stops,
-	// select the images to analyze.
+	// Group the images (camera, lens, focal length); with --full-stops and
+	// --apertures, select the images to analyze.
 	pending := make([]*imageResult, len(o.images))
 	for i := range o.images {
 		pending[i] = &imageResult{path: o.images[i], meta: metas[i]}
 	}
 	groups := groupResults(pending)
 	fmt.Fprintf(out, "%d %s found:\n", len(groups), map[bool]string{true: "group", false: "groups"}[len(groups) == 1])
+	selecting := o.fullStops || len(o.apertures) > 0
 	keep := map[string]bool{}
 	for _, g := range groups {
 		n := len(g.images)
 		images := map[bool]string{true: "image", false: "images"}[n == 1]
-		if !o.fullStops {
+		if !selecting {
 			fNums := fmt.Sprintf("f/%g", g.images[0].meta.fNumber)
 			if n > 1 {
 				fNums += fmt.Sprintf("–f/%g", g.images[n-1].meta.fNumber)
@@ -603,7 +640,17 @@ func main() {
 			fmt.Fprintf(out, "  %s: %d %s (%s)\n", g.title(), n, images, fNums)
 			continue
 		}
-		sel := selectFullStops(g.images)
+		sel := g.images
+		if o.fullStops {
+			sel = selectFullStops(sel)
+		}
+		if len(o.apertures) > 0 {
+			sel = selectApertures(sel, o.apertures)
+		}
+		if len(sel) == 0 {
+			fmt.Fprintf(out, "  %s: none of %d %s selected\n", g.title(), n, images)
+			continue
+		}
 		fNums := make([]string, len(sel))
 		for i, r := range sel {
 			keep[r.path] = true
@@ -611,7 +658,7 @@ func main() {
 		}
 		fmt.Fprintf(out, "  %s: %d of %d %s (%s)\n", g.title(), len(sel), n, images, strings.Join(fNums, ", "))
 	}
-	if o.fullStops {
+	if selecting {
 		// Analyze only the selected images.
 		var images []string
 		var selMetas []imageMeta
@@ -620,6 +667,10 @@ func main() {
 				images = append(images, p)
 				selMetas = append(selMetas, metas[i])
 			}
+		}
+		if len(images) == 0 {
+			out.Flush()
+			fatal([]string{"no image taken at the selected apertures; no output written"})
 		}
 		o.images, metas = images, selMetas
 	}
@@ -698,6 +749,31 @@ func main() {
 		out.Flush()
 		fatal([]string{err.Error()})
 	}
+	ropts := reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm", xData: o.xRange == "data", align: o.align == "peak"}
+	if o.compare != "" {
+		comps := groupComparisons(groupResults(ok), o.compare)
+		if problems := comparisonProblems(comps); len(problems) > 0 {
+			out.Flush()
+			fatal(append(problems, "no output written"))
+		}
+		for _, c := range comps {
+			path, backup, unchanged, err := writeComparison(o.outputDir, c, params, ropts)
+			if err != nil {
+				out.Flush()
+				fatal([]string{fmt.Sprintf("writing comparison: %v", err)})
+			}
+			what := fmt.Sprintf("%d %s", len(c.series), map[string]string{"lens": "lenses", "camera": "cameras"}[c.by])
+			if len(c.series) == 1 {
+				what = "1 " + c.by
+			}
+			if unchanged {
+				fmt.Fprintf(out, "Comparison %s (%s) is unchanged\n", path, what)
+			} else {
+				fmt.Fprintf(out, "Wrote comparison %s (%s)%s\n", path, what, backupNote(backup))
+			}
+		}
+		return
+	}
 	kind := "report"
 	if o.csv {
 		kind = "CSV file"
@@ -710,7 +786,6 @@ func main() {
 			path = filepath.Join(o.outputDir, reportFileName(g, ".csv"))
 			backup, unchanged, err = writeFileWithBackup(path, groupCSV(g))
 		} else {
-			ropts := reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm", xData: o.xRange == "data"}
 			path, backup, unchanged, err = writeReport(o.outputDir, g, params, ropts)
 		}
 		if err != nil {
