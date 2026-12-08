@@ -293,14 +293,3 @@ func argmax32(a []float32) int {
 	}
 	return best
 }
-
-// argmax64 returns the index of the first maximum of a.
-func argmax64(a []float64) int {
-	best := 0
-	for i, v := range a {
-		if v > a[best] {
-			best = i
-		}
-	}
-	return best
-}

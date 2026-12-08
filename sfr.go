@@ -172,7 +172,7 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 	// the LSF undistorted, so wide LSFs are not narrowed the way a Hamming
 	// window narrows them, which overestimates MTF50 of blurry edges. See
 	// https://mtfmapper.blogspot.com/2015/06/improved-apodization-and-bias-correction.html
-	peakIdx := argmax64(lsf)
+	peakIdx := lsfPeak(lsf, oversample)
 	shift := nBins/2 - peakIdx
 	lsfCentered := make([]float64, nBins)
 	for i := range lsf {
@@ -249,6 +249,31 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 		freqs:    freqs,
 		mtf:      mtf,
 	}
+}
+
+// lsfPeak returns the index of the LSF peak, used to center the LSF in the
+// window. The LSF of a blurry or low-contrast edge is low and wide, and its
+// individual bins are noisy, so the highest bin can lie far from the edge,
+// even at an end of the ROI (whose one-sided differences are the noisiest),
+// and centering on it cuts the LSF apart. Instead, the maximum of the LSF
+// smoothed by a moving average over +-1 px is used, searched only within
+// the middle half of the ROI: the fitted edge, at distance 0, lies at its
+// center.
+func lsfPeak(lsf []float64, oversample int) int {
+	n := len(lsf)
+	lo, hi := n/4, n-n/4 // search range [lo, hi)
+	half := oversample   // +-1 px
+	best, bestSum := n/2, math.Inf(-1)
+	for i := lo; i < hi; i++ {
+		sum := 0.0
+		for j := max(0, i-half); j <= min(n-1, i+half); j++ {
+			sum += lsf[j]
+		}
+		if sum > bestSum {
+			best, bestSum = i, sum
+		}
+	}
+	return best
 }
 
 type analyzeParams struct {

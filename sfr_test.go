@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"image"
 	"math"
+	"math/rand/v2"
 	"testing"
 )
 
@@ -84,5 +85,37 @@ func TestSFRAccuracy(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestSFRNoisyBlurryEdge checks MTF50 of a blurry edge with noise, sampled
+// on one CFA color (every other pixel in both directions). The bins of its
+// LSF are noisy enough that the highest one is often far from the edge;
+// centering the LSF on that bin used to cut it apart and produce outliers
+// of several times the true MTF50 or a fraction of it.
+func TestSFRNoisyBlurryEdge(t *testing.T) {
+	const sigma, noise, maxErr = 5.0, 150.0, 5.0 // px, counts, percent
+	want := edgeMTFFreq(sigma, 0.5)
+	rng := rand.New(rand.NewPCG(1, 2))
+	include := func(x, y int) bool { return x%2 == 0 && y%2 == 0 }
+	worst := 0.0
+	for i := 0; i < 15; i++ {
+		m := math.Tan((5 + 0.25*float64(i)) * math.Pi / 180)
+		c := 100 + 0.37*float64(i)
+		img := renderEdge(300, 200, m, c, sigma, 4000, 7500)
+		for j := 0; j+1 < len(img.Pix); j += 2 {
+			v := float64(binary.BigEndian.Uint16(img.Pix[j:])) + rng.NormFloat64()*noise
+			binary.BigEndian.PutUint16(img.Pix[j:], uint16(math.Round(v)))
+		}
+		r := computeISO12233SFR(img, [2]float64{50, m*50 + c}, [2]float64{250, m*250 + c}, 32, 8, include, nil)
+		if r == nil {
+			t.Fatalf("edge %d: no SFR", i)
+		}
+		if e := (r.mtf50 - want) / want * 100; math.Abs(e) > math.Abs(worst) {
+			worst = e
+		}
+	}
+	if math.Abs(worst) > maxErr {
+		t.Errorf("worst MTF50 error %+.1f%% (want MTF50 %.4f), exceeds %g%%", worst, want, maxErr)
 	}
 }
