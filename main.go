@@ -20,7 +20,7 @@ import (
 
 // version is the program version: the minor number is incremented for
 // enhancements, the patch number for small fixes.
-const version = "0.1.0"
+const version = "0.2.0"
 
 type options struct {
 	images     []string
@@ -50,7 +50,7 @@ type options struct {
 
 const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
                 [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
-                [--csv] [--output-dir DIR] [--cfa CFA] [--pitch PITCH]
+                [--csv] [-o DIR] [--cfa CFA] [--pitch PITCH]
                 [--cameras CAMERAS] [--decoder {auto,libraw,dcraw}]
                 [--x-origin {center,left}] [--x-unit {mm,px}]
                 [--x-range {sensor,data}] [--compare {lens,camera}]
@@ -80,7 +80,8 @@ options:
                         Max angle in degrees (default: 25.0)
   --csv                 Write CSV files with the MTF data of all segments and
                         channels instead of HTML reports
-  --output-dir DIR      Directory for the output files (default: the current
+  -o DIR, --output-dir DIR
+                        Directory for the output files (default: the current
                         directory)
   --cfa CFA             CFA pattern, e.g. RG/GB (default: from the camera
                         config or the raw decoder)
@@ -178,6 +179,14 @@ func parseArgs(args []string) options {
 		if a == "-V" {
 			fmt.Println("locastra " + version)
 			os.Exit(0)
+		}
+		if strings.HasPrefix(a, "-o") {
+			// -o DIR or -oDIR
+			if a == "-o" {
+				a = "--output-dir"
+			} else {
+				a = "--output-dir=" + a[2:]
+			}
 		}
 		if a == "-h" {
 			fmt.Print(usage + help)

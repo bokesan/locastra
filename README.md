@@ -154,7 +154,7 @@ The HTML files are in [docs/examples](docs/examples).
 
 | Option | Description |
 |---|---|
-| `--output-dir DIR` | Directory for the output files (default: the current directory) |
+| `-o DIR`, `--output-dir DIR` | Directory for the output files (default: the current directory) |
 | `--csv` | Write CSV files with the MTF data of all segments and channels instead of HTML reports |
 | `--compare lens\|camera` | Write comparison reports: of all lenses per camera, or of all cameras per lens and focal length |
 | `--align none\|peak` | Comparison reports: shift the MTF50 curves so that their Y peaks are at 0 (default: `none`) |
