@@ -167,7 +167,7 @@ The HTML files are in [docs/examples](docs/examples).
 | `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or the raw decoder) |
 | `--decoder auto\|libraw\|dcraw` | Raw decoder (default: `auto`, see [Raw decoding](#raw-decoding)) |
 | `--pitch UM` | Pixel pitch in micrometers; adds lp/mm values (default: from the camera configuration or the EXIF focal plane resolution) |
-| `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8) |
+| `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8). Each job holds a decoded image in memory, about 0.5 GB for a 100 MP sensor, while more than a few jobs hardly speed things up, because reading and decoding the raw files becomes the bottleneck |
 | `-v`, `--verbose` | Also print the MTF50 of every edge segment |
 | `-V`, `--version` | Show the program version and exit |
 | `-h`, `--help` | Show a summary of all options and exit |

@@ -711,6 +711,9 @@ func main() {
 	// progress indicator is shown.
 	jobs := o.jobs
 	if jobs == 0 {
+		// Memory use grows with the number of jobs (about 0.5 GB each
+		// for 100 MP images), while reading and decoding the raw files
+		// limits the speedup beyond a few jobs.
 		jobs = min(runtime.NumCPU(), 8)
 	}
 	n := len(o.images)
