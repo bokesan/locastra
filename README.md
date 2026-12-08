@@ -139,6 +139,18 @@ replaced, the previous version is renamed to the same name with `~`
 appended (replacing an older backup). If the output did not change, the
 file is left as it is.
 
+### Example reports
+
+Reports for a series of shots with the Hasselblad CFV 100C/907X,
+created with `--full-stops` and the camera configuration:
+
+- [NIKKOR-H.C 1:2.8 f=75mm](https://bokesan.github.io/locastra/examples/Hasselblad_CFV_100C_907X_NIKKOR-H.C_1_2.8_f_75mm.html)
+  (`locastra --full-stops --cameras cameras.json *.3FR`)
+- [Lens comparison of five lenses](https://bokesan.github.io/locastra/examples/Hasselblad_CFV_100C_907X_lens_comparison.html)
+  (`locastra --compare lens --full-stops --cameras cameras.json *.3FR`)
+
+The HTML files are in [docs/examples](docs/examples).
+
 ### Options
 
 | Option | Description |
