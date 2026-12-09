@@ -20,7 +20,7 @@ import (
 
 // version is the program version: the minor number is incremented for
 // enhancements, the patch number for small fixes.
-const version = "0.2.1"
+const version = "0.3.0"
 
 type options struct {
 	images     []string
