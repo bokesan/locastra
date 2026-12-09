@@ -390,6 +390,7 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64) (template.HTML, error) {
 			yPeak, yOK = peakPosition(r, c, ax)
 		}
 	}
+	var lines []plot.Plotter
 	for c, ch := range r.channels {
 		pts := mtfPoints(r, c, ax)
 		if len(pts) == 0 {
@@ -401,7 +402,7 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64) (template.HTML, error) {
 		}
 		line.Color = channelColor(ch.name, c)
 		line.Width = vg.Points(1.5)
-		p.Add(line)
+		lines = append(lines, line)
 		label := ch.name
 		if ch.name != "Y" && yOK {
 			if x, ok := peakPosition(r, c, ax); ok {
@@ -409,6 +410,10 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64) (template.HTML, error) {
 			}
 		}
 		p.Legend.Add(label, line)
+	}
+	// Draw in reverse, so that Y (listed first) is on top.
+	for i := len(lines) - 1; i >= 0; i-- {
+		p.Add(lines[i])
 	}
 
 	return renderSVG(p, nil)
@@ -672,6 +677,7 @@ func apertureGraph(g *reportGroup, yMax float64) (template.HTML, error) {
 	legend.Left = true
 	legend.ThumbnailWidth = vg.Points(18)
 	legend.Padding = vg.Points(2.5)
+	var layers [][]plot.Plotter
 	for c, ch := range g.images[0].channels {
 		var pts plotter.XYs
 		for _, r := range g.images {
@@ -692,8 +698,12 @@ func apertureGraph(g *reportGroup, yMax float64) (template.HTML, error) {
 		points.Color = col
 		points.Shape = draw.CircleGlyph{}
 		points.Radius = vg.Points(2.5)
-		p.Add(line, points)
+		layers = append(layers, []plot.Plotter{line, points})
 		legend.Add(ch.name, line, points)
+	}
+	// Draw in reverse, so that Y (listed first) is on top.
+	for i := len(layers) - 1; i >= 0; i-- {
+		p.Add(layers[i]...)
 	}
 	return renderSVG(p, &legend)
 }
@@ -806,12 +816,13 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
 <p class="note">Sagittal MTF only: the edge runs horizontally through the
 image center, i.e. along the image radius, so all values are sagittal
 (radial detail). The tangential MTF is not measured.</p>
-<p class="note">Channels: R, G and B use only the photosites of that color
-in the sensor's color filter array; the raw data is not demosaiced. Y is
-not a sensor channel: it uses all photosites, with the R and B values
-scaled to match the G values (white balance, given in the graph captions).
-It shows the sharpness of the combined image, so it is typically somewhat
-lower than the best color channel because of chromatic aberration.</p>
+<p class="note">Channels: Y is the photographically most relevant
+channel. It is not a sensor channel: it uses all photosites, with the R and
+B values scaled to match the G values (white balance, given in the graph
+captions). It shows the sharpness of the combined image, so it is typically
+somewhat lower than the best color channel because of chromatic
+aberration. R, G and B use only the photosites of that color in the
+sensor's color filter array; the raw data is not demosaiced.</p>
 {{template "fieldCurvature" false}}
 <h2>Summary</h2>
 <table>

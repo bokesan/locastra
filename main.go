@@ -419,10 +419,11 @@ func analyzeImage(path string, meta imageMeta, o options, cameras []cameraConfig
 	if src.pixelPitch == 0 && meta.pixelPitch > 0 {
 		src.pixelPitch, src.pitchOrigin = meta.pixelPitch, "EXIF focal plane resolution"
 	}
-	// One channel per CFA color, plus "Y": all pixels, white-balanced.
+	// "Y" (all pixels, white-balanced) first, as the photographically most
+	// relevant channel, then one channel per CFA color.
 	var balance pixelValue
 	r.wbRef, r.wb, balance = whiteBalance(src.data, src.cfa)
-	r.channels = append(src.cfa.channels(), channel{name: "Y", value: balance})
+	r.channels = append([]channel{{name: "Y", value: balance}}, src.cfa.channels()...)
 	r.segments = analyzeEdgeFalloff(src.data, params, r.channels)
 	// Keep only the image size; release the pixel data.
 	r.src.data = nil

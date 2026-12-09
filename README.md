@@ -88,7 +88,7 @@ The images are grouped by camera, lens and focal length, and one report
 is written per group. Each report contains:
 
 - a summary table with the peak MTF50 per channel for each f-number,
-- one graph per f-number showing the MTF50 of the R, G, B and Y channels
+- one graph per f-number showing the MTF50 of the Y, R, G and B channels
   across the image; the legend gives the offsets of the R, G and B peaks
   from the Y peak,
 - one focus-shift graph per channel, showing the MTF50 of all f-numbers.
