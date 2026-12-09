@@ -403,7 +403,7 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64, marks []float64) (template
 			return "", err
 		}
 		line.Color = channelColor(ch.name, c)
-		line.Width = vg.Points(1.5)
+		line.Width = curveWidth
 		lines = append(lines, line)
 		label := ch.name
 		if ch.name != "Y" && yOK {
@@ -423,6 +423,9 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64, marks []float64) (template
 
 	return renderSVG(p, nil)
 }
+
+// curveWidth is the line width of data curves in graphs.
+const curveWidth = vg.Length(0.9) // points
 
 // markColor is the color of the position marks in graphs.
 var markColor = color.Gray{Y: 0x70}
@@ -655,7 +658,7 @@ func focusShiftGraph(g *reportGroup, c int, ax xAxis, yMax float64) (template.HT
 			t = float64(i) / float64(n-1)
 		}
 		line.Color = apertureColor(t)
-		line.Width = vg.Points(1.3)
+		line.Width = curveWidth
 		if !isFullStop(r.meta.fNumber) {
 			// Intermediate stops dashed: neighbors differ in style, too.
 			line.Dashes = []vg.Length{vg.Points(5), vg.Points(2.5)}
@@ -758,7 +761,7 @@ func apertureGraph(g *reportGroup, yMax float64) (template.HTML, error) {
 		}
 		col := channelColor(ch.name, c)
 		line.Color = col
-		line.Width = vg.Points(1.5)
+		line.Width = curveWidth
 		points.Color = col
 		points.Shape = draw.CircleGlyph{}
 		points.Radius = vg.Points(2.5)

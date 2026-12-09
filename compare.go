@@ -203,7 +203,7 @@ var seriesColors = []color.Color{
 // dashed, too.
 func styleSeries(l *draw.LineStyle, i int) {
 	l.Color = seriesColors[i%len(seriesColors)]
-	l.Width = vg.Points(1.5)
+	l.Width = curveWidth
 	if i >= len(seriesColors) {
 		l.Dashes = []vg.Length{vg.Points(5), vg.Points(2.5)}
 	}

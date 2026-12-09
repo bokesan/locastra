@@ -204,7 +204,7 @@ func sfrGraph(r *imageResult, seg int, title string, fMax float64) (template.HTM
 			return "", err
 		}
 		line.Color = channelColor(ch.name, c)
-		line.Width = vg.Points(1.5)
+		line.Width = curveWidth
 		lines = append(lines, line)
 		label := fmt.Sprintf("%s: MTF50 %.3f", ch.name, res.mtf50)
 		if r.src.pixelPitch > 0 {
