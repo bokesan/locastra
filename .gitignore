@@ -2,6 +2,18 @@
 /locastra
 /locastra.exe
 
+# reports
+/*.html
+# raw files
+*.3FR
+*.NEF
+*.ARW
+
+# backup files
+*~
+*.bak
+*.tmp
+
 # Binaries for programs and plugins
 *.exe
 *.exe~
