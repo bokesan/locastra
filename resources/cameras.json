@@ -1,14 +1,234 @@
 [
     {
-	"make" : "NIKON",
-	"models" : ["D70", "D70S"],
-	"cfaPattern" : "BG/GR",
-	"pixelPitch" : 7.8
+	"make" : "SONY",
+	"models" : ["ILCE-7S", "ILCE-7SM2"],
+	"pixelPitch" : 8.44,
+	"cfaPattern" : "RG/GB"
     },
     {
-	"make"       : "NIKON",
-	"models"     : ["D850", "Z 7", "Z 7_2", "Z 8", "Z 9"],
+	"make" : "CANON",
+	"models" : ["EOS 5D"],
+	"pixelPitch" : 8.2,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["D70", "D70S"],
+	"pixelPitch" : 7.8,
+	"cfaPattern" : "BG/GR"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["D4", "D4S", "DF"],
+	"pixelPitch" : 7.3,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 1D X"],
+	"pixelPitch" : 6.9,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 1D X MARK II"],
+	"pixelPitch" : 6.58,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 6D"],
+	"pixelPitch" : 6.54,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["D5"],
+	"pixelPitch" : 6.45,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 5D MARK II"],
+	"pixelPitch" : 6.4,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 5D MARK III"],
+	"pixelPitch" : 6.25,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["D600", "D610", "D750"],
+	"pixelPitch" : 5.97,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["Z 5"],
+	"pixelPitch" : 5.95,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "PANASONIC",
+	"models" : ["DC-S1"],
+	"pixelPitch" : 5.93,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "SONY",
+	"models" : ["ILCE-7", "ILCE-7M2"],
+	"pixelPitch" : 5.93,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["Z 6", "Z 6_2", "Z f"],
+	"pixelPitch" : 5.92,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "SONY",
+	"models" : ["ILCE-7M3", "ILCE-9"],
+	"pixelPitch" : 5.91,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 6D Mark II", "EOS RP"],
+	"pixelPitch" : 5.73,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 5D MARK IV"],
+	"pixelPitch" : 5.36,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS R"],
+	"pixelPitch" : 5.34,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "FUJIFILM",
+	"models" : ["GFX 50S", "GFX 50R"],
+	"pixelPitch" : 5.31,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "HASSELBLAD",
+	"models" : ["X1D", "X1D II 50C", "CFV II 50C", "CFV II 50C/907X", "CFV II 50C/Electronic Shutter"],
+	"pixelPitch" : 5.31,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "SONY",
+	"models" : ["ILCE-7R"],
+	"pixelPitch" : 4.88,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["D800", "D800E", "D810", "D810A"],
+	"pixelPitch" : 4.88,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["D5100", "D7000"],
+	"pixelPitch" : 4.8,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "FUJIFILM",
+	"models" : ["X-T1"],
+	"pixelPitch" : 4.779
+    },
+    {
+	"make" : "SONY",
+	"models" : ["ILCE-7RM2", "ILCE-7RM3"],
+	"pixelPitch" : 4.51,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "PANASONIC",
+	"models" : ["DC-S1RM2"],
+	"pixelPitch" : 4.4,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS R5"],
+	"pixelPitch" : 4.38,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["D850", "Z 7", "Z 7_2", "Z 8", "Z 9"],
 	"pixelPitch" : 4.34,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 7D"],
+	"pixelPitch" : 4.3,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "PANASONIC",
+	"models" : ["DC-S1R"],
+	"pixelPitch" : 4.3,
+	"cfaPattern" : "GB/RG"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["D500", "Z 50", "Z fc"],
+	"pixelPitch" : 4.2295,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "SONY",
+	"models" : ["ILCE-1"],
+	"pixelPitch" : 4.16,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 5DS", "EOS 5DS R"],
+	"pixelPitch" : 4.14,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 70D", "EOS 7D MARK II"],
+	"pixelPitch" : 4.1,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["D3300", "D5200", "D5300", "D5500", "D5600", "D7100", "D7200"],
+	"pixelPitch" : 3.92,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "FUJIFILM",
+	"models" : ["X-PRO2", "X-T2"],
+	"pixelPitch" : 3.9
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["D3200"],
+	"pixelPitch" : 3.85,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "FUJIFILM",
+	"models" : ["GFX 100", "GFX100 II", "GFX100S"],
+	"pixelPitch" : 3.76,
 	"cfaPattern" : "RG/GB"
     },
     {
@@ -18,9 +238,69 @@
 	"cfaPattern" : "RG/GB"
     },
     {
+	"make" : "SIGMA",
+	"models" : ["FP L"],
+	"pixelPitch" : 3.76,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "SONY",
+	"models" : ["ILCE-7RM4"],
+	"pixelPitch" : 3.76,
+	"cfaPattern" : "RG/GB"
+    },
+    {
 	"make" : "FUJIFILM",
 	"models" : ["X-PRO3", "X-T3"],
 	"pixelPitch" : 3.74,
 	"cfaPattern" : "GRBGBR/BGGRGG/RGGBGG/GBRGRB/RGGBGG/BGGRGG"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 80D"],
+	"pixelPitch" : 3.73,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "OLYMPUS",
+	"models" : ["E-M5MARKII"],
+	"pixelPitch" : 3.7,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "SAMSUNG",
+	"models" : ["NX1", "NX500"],
+	"pixelPitch" : 3.61,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "OLYMPUS",
+	"models" : ["E-M1MARKII", "E-M1MARKIII", "PEN-F"],
+	"pixelPitch" : 3.3,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "CANON",
+	"models" : ["EOS 90D"],
+	"pixelPitch" : 3.19,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["1 V2"],
+	"pixelPitch" : 2.86,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["1 V3"],
+	"pixelPitch" : 2.51,
+	"cfaPattern" : "RG/GB"
+    },
+    {
+	"make" : "NIKON",
+	"models" : ["1 J5"],
+	"pixelPitch" : 2.36,
+	"cfaPattern" : "RG/GB"
     }
 ]
