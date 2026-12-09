@@ -125,12 +125,38 @@ pixel pitch is known). Cameras are compared in lp/mm, so the pixel pitch
 of every camera must be known, from the camera configuration or the EXIF
 data (`--pitch` cannot be used for this).
 
+With `--single`, one report per image is written instead, named after the
+image file (`_DSC2038.ARW` gives `_DSC2038.html`):
+
+```sh
+locastra --single --sfr-at -10,0,10 --output-dir reports _DSC2038.ARW
+```
+
+A single-image report contains:
+
+- the graph of the MTF50 of the Y, R, G and B channels across the image,
+  as in the per-lens reports, with the positions of the SFR graphs marked
+  by numbered dotted lines,
+- the SFR (MTF) curves of the Y, R, G and B channels at the edge segments
+  nearest to the MTF50 peak of each channel, one graph per segment (a
+  segment that is the peak of several channels is shown once), from 0 to
+  1 cycle/pixel (`--sfr-max 0.5` or `--sfr-max 2` for other ranges), with
+  the Nyquist frequency marked by a dotted line,
+- one more SFR graph for each X position given with `--sfr-at`, in the
+  unit and from the origin of the graphs (`--x-unit`, `--x-origin`). With
+  millimeters, the pixel pitch must be known, and each position must lie
+  within the measured part of the edge.
+
+Above 1 cycle/pixel, the SFR shows mainly noise: photosites that cover the
+whole pixel area have an MTF of 0 at 1 cycle/pixel.
+
 With `--csv`, a CSV file with the MTF data of all segments and channels
 is written per group instead of the HTML report, named like the report
 but with the extension `.csv`.
 
 Each combination of camera, lens, focal length and f-number may occur
-only once among the input images, and every image must yield a result.
+only once among the input images (except with `--single`), and every image
+must yield a result.
 Otherwise no output is written. `-v` additionally prints the MTF50 of
 every edge segment of each image.
 

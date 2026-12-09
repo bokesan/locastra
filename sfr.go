@@ -3,11 +3,14 @@ package main
 import (
 	"image"
 	"math"
+	"slices"
 )
 
 type sfrResult struct {
 	mtf50, mtf20, contrast float64
-	freqs, mtf             []float64
+	// The SFR curve up to the curveMax passed to computeISO12233SFR; nil
+	// if it was 0.
+	freqs, mtf []float64
 }
 
 // pixelFilter reports whether the pixel at (x, y) takes part in the edge
@@ -50,8 +53,10 @@ func roundHalfEven(v float64) int { return int(math.RoundToEven(v)) }
 
 // computeISO12233SFR computes the ISO 12233 SFR for the edge segment p1-p2,
 // sampling only the pixels accepted by include (all pixels if nil), with
-// values mapped by value (raw values if nil).
-func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, oversample int, include pixelFilter, value pixelValue) *sfrResult {
+// values mapped by value (raw values if nil). The SFR curve is kept up to
+// curveMax cycles/pixel (not at all if 0); MTF50 and MTF20 are searched up
+// to 1 cycle/pixel.
+func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, oversample int, include pixelFilter, value pixelValue, curveMax float64) *sfrResult {
 	h, w := data.Rect.Dy(), data.Rect.Dx()
 	x1, y1 := p1[0], p1[1]
 	x2, y2 := p2[0], p2[1]
@@ -205,11 +210,12 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 	fftMag := rfftMag(lsfWin, nFFT, nOut)
 	d := 1.0 / float64(oversample)
 	val := 1 / (float64(nFFT) * d)
+	fMax := math.Max(1, curveMax)
 	freqs := make([]float64, 0, nOut)
 	mtf := make([]float64, 0, nOut)
 	for k := 0; k < nOut; k++ {
 		f := float64(k) * val
-		if f <= 1.0 {
+		if f <= fMax {
 			freqs = append(freqs, f)
 			mtf = append(mtf, fftMag[k]/fftMag[0])
 		}
@@ -219,17 +225,21 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 	}
 	mtf[0] = 1.0
 
-	// 5. Interpolate MTF50 and MTF20.
+	// 5. Interpolate MTF50 and MTF20, up to 1 cycle/pixel.
+	nSearch := len(freqs)
+	for nSearch > 0 && freqs[nSearch-1] > 1 {
+		nSearch--
+	}
 	interpMTFFreq := func(target float64) float64 {
 		idx := -1
-		for i, v := range mtf {
+		for i, v := range mtf[:nSearch] {
 			if v <= target {
 				idx = i
 				break
 			}
 		}
 		if idx < 0 {
-			return freqs[len(freqs)-1]
+			return freqs[nSearch-1]
 		}
 		if idx == 0 {
 			return 0.0
@@ -242,13 +252,19 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 		return f0 + (target-m0)*(f1-f0)/(m1-m0)
 	}
 
-	return &sfrResult{
+	res := &sfrResult{
 		mtf50:    interpMTFFreq(0.50),
 		mtf20:    interpMTFFreq(0.20),
 		contrast: contrast,
-		freqs:    freqs,
-		mtf:      mtf,
 	}
+	if curveMax > 0 {
+		n := len(freqs)
+		for n > 0 && freqs[n-1] > curveMax {
+			n--
+		}
+		res.freqs, res.mtf = slices.Clone(freqs[:n]), slices.Clone(mtf[:n])
+	}
+	return res
 }
 
 // lsfPeak returns the index of the LSF peak, used to center the LSF in the
@@ -283,6 +299,7 @@ type analyzeParams struct {
 	segmentStep   float64
 	roiHalfHeight int
 	oversample    int
+	curveMax      float64 // keep the SFR curves up to this frequency; 0: not at all
 }
 
 // analyzeEdgeFalloff detects and tracks edges and computes their SFR. Edge
@@ -552,7 +569,7 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 		sfrs := make([]*sfrResult, len(channels))
 		anyValid := false
 		for i, ch := range channels {
-			sfrs[i] = computeISO12233SFR(data, p1, p2, p.roiHalfHeight, p.oversample, ch.include, ch.value)
+			sfrs[i] = computeISO12233SFR(data, p1, p2, p.roiHalfHeight, p.oversample, ch.include, ch.value, p.curveMax)
 			anyValid = anyValid || sfrs[i] != nil
 		}
 		if !anyValid {

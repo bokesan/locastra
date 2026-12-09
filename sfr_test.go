@@ -70,7 +70,7 @@ func TestSFRAccuracy(t *testing.T) {
 			m := math.Tan(angle * math.Pi / 180)
 			c := 100 + 0.37*float64(i)
 			img := renderEdge(300, 200, m, c, sigma, 1000, 9000)
-			r := computeISO12233SFR(img, [2]float64{50, m*50 + c}, [2]float64{250, m*250 + c}, 32, 8, nil, nil)
+			r := computeISO12233SFR(img, [2]float64{50, m*50 + c}, [2]float64{250, m*250 + c}, 32, 8, nil, nil, 0)
 			if r == nil {
 				t.Errorf("sigma %g, angle %g: no SFR", sigma, angle)
 				continue
@@ -107,7 +107,7 @@ func TestSFRNoisyBlurryEdge(t *testing.T) {
 			v := float64(binary.BigEndian.Uint16(img.Pix[j:])) + rng.NormFloat64()*noise
 			binary.BigEndian.PutUint16(img.Pix[j:], uint16(math.Round(v)))
 		}
-		r := computeISO12233SFR(img, [2]float64{50, m*50 + c}, [2]float64{250, m*250 + c}, 32, 8, include, nil)
+		r := computeISO12233SFR(img, [2]float64{50, m*50 + c}, [2]float64{250, m*250 + c}, 32, 8, include, nil, 0)
 		if r == nil {
 			t.Fatalf("edge %d: no SFR", i)
 		}
@@ -117,5 +117,27 @@ func TestSFRNoisyBlurryEdge(t *testing.T) {
 	}
 	if math.Abs(worst) > maxErr {
 		t.Errorf("worst MTF50 error %+.1f%% (want MTF50 %.4f), exceeds %g%%", worst, want, maxErr)
+	}
+}
+
+// TestSFRCurve checks that the SFR curve is kept up to curveMax only, and
+// that keeping it does not change MTF50 and MTF20.
+func TestSFRCurve(t *testing.T) {
+	m := math.Tan(5 * math.Pi / 180)
+	img := renderEdge(300, 200, m, 100, 0.8, 1000, 9000)
+	p1, p2 := [2]float64{50, m*50 + 100}, [2]float64{250, m*250 + 100}
+	plain := computeISO12233SFR(img, p1, p2, 32, 8, nil, nil, 0)
+	if plain.freqs != nil || plain.mtf != nil {
+		t.Error("curveMax 0: curve kept")
+	}
+	for _, fMax := range []float64{0.5, 1, 2} {
+		r := computeISO12233SFR(img, p1, p2, 32, 8, nil, nil, fMax)
+		n := len(r.freqs)
+		if n < 10 || len(r.mtf) != n || r.freqs[0] != 0 || r.freqs[n-1] > fMax || r.freqs[n-1] < fMax-0.01 {
+			t.Errorf("curveMax %g: %d points up to %g", fMax, n, r.freqs[n-1])
+		}
+		if r.mtf50 != plain.mtf50 || r.mtf20 != plain.mtf20 {
+			t.Errorf("curveMax %g: MTF50 %g, MTF20 %g; want %g, %g", fMax, r.mtf50, r.mtf20, plain.mtf50, plain.mtf20)
+		}
 	}
 }

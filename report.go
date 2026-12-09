@@ -368,7 +368,9 @@ func (a xAxis) description() string {
 }
 
 // mtfGraph renders the MTF50 of each channel over the X position as SVG.
-func mtfGraph(r *imageResult, ax xAxis, yMax float64) (template.HTML, error) {
+// Each of marks (X positions mapped by ax) is drawn as a dotted vertical
+// line, numbered from 1 at the bottom.
+func mtfGraph(r *imageResult, ax xAxis, yMax float64, marks []float64) (template.HTML, error) {
 	p := plot.New()
 	p.Title.Text = fmt.Sprintf("f/%g", r.meta.fNumber)
 	p.Title.TextStyle.Font.Size = vg.Points(14)
@@ -411,12 +413,74 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64) (template.HTML, error) {
 		}
 		p.Legend.Add(label, line)
 	}
+	if err := addMarks(p, marks, yMax); err != nil {
+		return "", err
+	}
 	// Draw in reverse, so that Y (listed first) is on top.
 	for i := len(lines) - 1; i >= 0; i-- {
 		p.Add(lines[i])
 	}
 
 	return renderSVG(p, nil)
+}
+
+// markColor is the color of the position marks in graphs.
+var markColor = color.Gray{Y: 0x70}
+
+// addMarks draws dotted vertical lines at the X positions xs from 0 to
+// yMax, numbered from 1 just above the X axis. The X range of p must be
+// set. Numbers of marks too close to fit side by side are stacked.
+func addMarks(p *plot.Plot, xs []float64, yMax float64) error {
+	if len(xs) == 0 {
+		return nil
+	}
+	// Stack level of each number: the lowest level whose previous number
+	// (in X order) is at least minGap away.
+	minGap := (p.X.Max - p.X.Min) / 40
+	order := make([]int, len(xs))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool { return xs[order[a]] < xs[order[b]] })
+	level := make([]int, len(xs))
+	var lastX []float64 // per level
+	for _, i := range order {
+		k := 0
+		for k < len(lastX) && xs[i]-lastX[k] < minGap {
+			k++
+		}
+		if k == len(lastX) {
+			lastX = append(lastX, 0)
+		}
+		lastX[k], level[i] = xs[i], k
+	}
+
+	var labels plotter.XYLabels
+	for i, x := range xs {
+		line, err := plotter.NewLine(plotter.XYs{{X: x, Y: 0}, {X: x, Y: yMax}})
+		if err != nil {
+			return err
+		}
+		line.Color = markColor
+		line.Width = vg.Points(0.8)
+		line.Dashes = []vg.Length{vg.Points(1), vg.Points(2)}
+		p.Add(line)
+		labels.XYs = append(labels.XYs, plotter.XY{X: x, Y: yMax * float64(level[i]) / 12})
+		labels.Labels = append(labels.Labels, strconv.Itoa(i+1))
+	}
+	l, err := plotter.NewLabels(labels)
+	if err != nil {
+		return err
+	}
+	for i := range l.TextStyle {
+		l.TextStyle[i].Color = markColor
+		l.TextStyle[i].XAlign = draw.XLeft
+		l.TextStyle[i].YAlign = draw.YBottom
+		l.TextStyle[i].Font.Size = vg.Points(9)
+	}
+	l.Offset = vg.Point{X: vg.Points(4), Y: vg.Points(2)}
+	p.Add(l)
+	return nil
 }
 
 // renderSVG renders the plot as inline SVG. If legend is given, it is
@@ -1000,7 +1064,7 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 		}
 		d.Rows = append(d.Rows, row)
 
-		svg, err := mtfGraph(r, ax, yMax)
+		svg, err := mtfGraph(r, ax, yMax, nil)
 		if err != nil {
 			return "", "", false, fmt.Errorf("%s: %w", r.path, err)
 		}

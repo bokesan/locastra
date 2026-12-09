@@ -46,6 +46,9 @@ type options struct {
 	apertures  []float64
 	align      string
 	cpuProfile string
+	single     bool
+	sfrMax     float64
+	sfrAt      []float64
 }
 
 const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
@@ -55,6 +58,7 @@ const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-hal
                 [--x-origin {center,left}] [--x-unit {mm,px}]
                 [--x-range {sensor,data}] [--compare {lens,camera}]
                 [--align {none,peak}] [--apertures LIST] [--full-stops]
+                [--single] [--sfr-max {0.5,1,2}] [--sfr-at LIST]
                 [--jobs JOBS] [--cpuprofile FILE] [-v] [-V]
                 images [images ...]
 `
@@ -114,6 +118,13 @@ options:
                         lenses or cameras so that their Y peaks are at 0
                         (default: none)
   --apertures LIST      Include only these f-numbers, e.g. 2.8,5.6,8
+  --single              Write one HTML report per image instead: the MTF50
+                        graph and SFR graphs at the peaks of the channels
+  --sfr-max {0.5,1,2}   Single-image reports: maximum frequency of the SFR
+                        graphs in cycles/pixel (default: 1)
+  --sfr-at LIST         Single-image reports: additional X positions for SFR
+                        graphs, e.g. -10,0,10, in the unit and from the origin
+                        given by --x-unit and --x-origin
   --jobs JOBS           Number of images analyzed in parallel (default: number
                         of CPUs, at most 8)
   --cpuprofile FILE     Write a CPU profile (for "go tool pprof") to FILE
@@ -126,7 +137,7 @@ options:
 One output file is written per camera, lens and focal length: by default an
 HTML report with one graph per f-number, with --csv a CSV file. With
 --compare, one HTML report is written per compared camera (lenses) or lens
-(cameras).
+(cameras); with --single, one HTML report per image, named after it.
 
 Raw files (.nef, .cr2, .arw, .raf, .dng, ...) are decoded, undemosaiced,
 with LibRaw's unprocessed_raw or "dcraw -c -4 -D -t 0" and analyzed per CFA
@@ -143,10 +154,10 @@ func argError(msg string) {
 // parseArgs parses the command line: options may appear anywhere, as
 // "--opt value" or "--opt=value", and may be abbreviated.
 func parseArgs(args []string) options {
-	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25,
+	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25, sfrMax: 1,
 		xOrigin: "center", xUnit: "mm", xRange: "sensor", align: "none", decoder: "auto", outputDir: "."}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--x-range", "--compare", "--align", "--apertures", "--jobs", "--cpuprofile", "--full-stops", "--verbose", "--version", "--help"}
+		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--x-range", "--compare", "--align", "--apertures", "--jobs", "--cpuprofile", "--full-stops", "--single", "--sfr-max", "--sfr-at", "--verbose", "--version", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -162,6 +173,7 @@ func parseArgs(args []string) options {
 		return n
 	}
 	onlyPositional := false
+	sfrOpt := "" // --sfr-max or --sfr-at, if given
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if onlyPositional || !strings.HasPrefix(a, "-") || a == "-" {
@@ -224,7 +236,7 @@ func parseArgs(args []string) options {
 			fmt.Println("locastra " + version)
 			os.Exit(0)
 		}
-		if name == "--verbose" || name == "--full-stops" || name == "--csv" {
+		if name == "--verbose" || name == "--full-stops" || name == "--csv" || name == "--single" {
 			if hasVal {
 				argError("argument " + name + ": ignored explicit argument '" + val + "'")
 			}
@@ -233,13 +245,15 @@ func parseArgs(args []string) options {
 				o.verbose = true
 			case "--full-stops":
 				o.fullStops = true
+			case "--single":
+				o.single = true
 			default:
 				o.csv = true
 			}
 			continue
 		}
 		if !hasVal {
-			if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && args[i+1] != "-" && !looksNumeric(args[i+1])) {
+			if i+1 >= len(args) || (strings.HasPrefix(args[i+1], "-") && args[i+1] != "-" && !looksNumericList(args[i+1])) {
 				argError(fmt.Sprintf("argument %s: expected one argument", name))
 			}
 			i++
@@ -290,6 +304,15 @@ func parseArgs(args []string) options {
 				}
 				o.apertures = append(o.apertures, v)
 			}
+		case "--sfr-max":
+			sfrOpt = name
+			o.sfrMax = parseFloat(name, choice(name, val, "0.5", "1", "2"))
+		case "--sfr-at":
+			sfrOpt = name
+			o.sfrAt = nil
+			for _, f := range strings.Split(val, ",") {
+				o.sfrAt = append(o.sfrAt, parseFloat(name, f))
+			}
 		case "--jobs":
 			o.jobs = parseInt(name, val)
 			if o.jobs < 1 {
@@ -305,6 +328,20 @@ func parseArgs(args []string) options {
 	}
 	if o.align != "none" && o.compare == "" {
 		argError("argument --align: only allowed with argument --compare")
+	}
+	if sfrOpt != "" && !o.single {
+		argError("argument " + sfrOpt + ": only allowed with argument --single")
+	}
+	if o.single && o.csv {
+		argError("argument --single: not allowed with argument --csv")
+	}
+	if o.single && o.compare != "" {
+		argError("argument --single: not allowed with argument --compare")
+	}
+	if o.sfrMax > float64(o.oversample)/4 {
+		// The correction for the binning divides by sinc(pi*f/oversample)
+		// and sinc(2*pi*f/oversample), which approach 0 at oversample/2.
+		argError(fmt.Sprintf("argument --sfr-max: at most %g with --oversample %d", float64(o.oversample)/4, o.oversample))
 	}
 	if o.compare == "camera" && o.pitch > 0 {
 		argError("argument --pitch: not allowed with --compare camera (the cameras' pixel pitches differ)")
@@ -330,6 +367,17 @@ func choice(name, val string, choices ...string) string {
 func looksNumeric(s string) bool {
 	_, err := strconv.ParseFloat(s, 64)
 	return err == nil
+}
+
+// looksNumericList reports whether s is a comma-separated list of numbers,
+// such as "-10,0,10".
+func looksNumericList(s string) bool {
+	for _, f := range strings.Split(s, ",") {
+		if !looksNumeric(strings.TrimSpace(f)) {
+			return false
+		}
+	}
+	return true
 }
 
 // reprFloat formats a float64 as the shortest string that round-trips,
@@ -636,7 +684,11 @@ func main() {
 			problems = append(problems, fmt.Sprintf("%s: portrait orientation; only landscape images are supported", o.images[i]))
 		}
 	}
-	problems = append(problems, checkReportInputs(o.images, metas)...)
+	if o.single {
+		problems = append(problems, checkSingleInputs(o.images)...)
+	} else {
+		problems = append(problems, checkReportInputs(o.images, metas)...)
+	}
 	if len(problems) > 0 {
 		problems = append(problems, "no output written")
 		out.Flush()
@@ -706,6 +758,9 @@ func main() {
 		segmentStep:   o.step,
 		roiHalfHeight: o.roiHalfH,
 		oversample:    o.oversample,
+	}
+	if o.single {
+		params.curveMax = o.sfrMax
 	}
 
 	// Analyze in parallel. Tables are printed in input order; otherwise a
@@ -796,6 +851,25 @@ func main() {
 				fmt.Fprintf(out, "Comparison %s (%s) is unchanged\n", path, what)
 			} else {
 				fmt.Fprintf(out, "Wrote comparison %s (%s)%s\n", path, what, backupNote(backup))
+			}
+		}
+		return
+	}
+	if o.single {
+		if problems := singleProblems(ok, params, ropts, o.sfrAt); len(problems) > 0 {
+			out.Flush()
+			fatal(append(problems, "no output written"))
+		}
+		for _, r := range ok {
+			path, backup, unchanged, err := writeSingleReport(o.outputDir, r, params, ropts, o.sfrAt)
+			if err != nil {
+				out.Flush()
+				fatal([]string{fmt.Sprintf("writing report: %v", err)})
+			}
+			if unchanged {
+				fmt.Fprintf(out, "Report %s is unchanged\n", path)
+			} else {
+				fmt.Fprintf(out, "Wrote report %s%s\n", path, backupNote(backup))
 			}
 		}
 		return
