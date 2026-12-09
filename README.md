@@ -238,6 +238,17 @@ may be shifted if the two decoders crop differently.
 
 1. **Target.** Use a target with a single straight edge. The best target
    is a backlit knife edge, but a printed target works too.
+
+   For a printed target, use smooth paper, such as satin or glossy photo
+   paper, and light it evenly from the front. The texture of matte or
+   fibrous paper is resolved by sharp lenses and adds noise to every
+   measurement, so the MTF curves become jagged; light from the side makes
+   this worse because it emphasizes the texture. Increasing the distance
+   to the target helps, too: the texture then becomes finer than a pixel.
+   With images of a textured target, `--roi-half-h 16` and `--seg-len 400`
+   reduce the noise. The narrower ROI overestimates the MTF50 of very
+   blurry edges (below about 0.05 cycles/pixel); the longer segments
+   lower the peaks of strongly curved MTF curves a little.
 2. **Edge orientation.** Mount the target so that the edge runs roughly
    horizontally, slanted by about 5°. Anything from 2° to 15° works.
 3. **Target tilt.** Tilt the target around its vertical axis so that one
