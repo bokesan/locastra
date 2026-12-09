@@ -65,7 +65,7 @@ func readMetadata(paths []string, chain []rawDecoder) []imageMeta {
 // exiftoolMetadata returns the metadata found by exiftool, keyed by path.
 func exiftoolMetadata(paths []string) map[string]imageMeta {
 	res := map[string]imageMeta{}
-	args := append([]string{"-json", "-Make", "-Model", "-LensID", "-LensModel", "-Lens",
+	args := append([]string{"-json", "-Make", "-Model", "-ExifIFD:LensModel", "-LensID", "-Lens",
 		"-FocalLength", "-FNumber", "-ExposureTime", "-ISO", "-DateTimeOriginal", "-Orientation#",
 		"-FocalPlaneXResolution#", "-FocalPlaneResolutionUnit#", "--"}, paths...)
 	// exiftool exits non-zero if any file fails; the JSON of the others
@@ -87,7 +87,11 @@ func exiftoolMetadata(paths []string) map[string]imageMeta {
 		}
 		var m imageMeta
 		m.camera = cameraName(get("Make"), get("Model"))
-		for _, k := range []string{"LensID", "LensModel", "Lens"} {
+		// The EXIF LensModel (0xa434) first: it is what the camera or the
+		// user (e.g. with exiftool, for an adapted lens) recorded. The
+		// composite LensID is exiftool's guess from the lens type, which
+		// is wrong for adapted lenses that report the ID of another lens.
+		for _, k := range []string{"LensModel", "LensID", "Lens"} {
 			if v := get(k); v != "" && !strings.HasPrefix(v, "Unknown") {
 				m.lens = v
 				break
