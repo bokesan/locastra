@@ -178,25 +178,57 @@ The HTML files are in [docs/examples](docs/examples).
 
 ### Options
 
+#### General
+
 | Option | Description |
 |---|---|
 | `-o DIR`, `--output-dir DIR` | Directory for the output files (default: the current directory) |
-| `--csv` | Write CSV files with the MTF data of all segments and channels instead of HTML reports |
-| `--compare lens\|camera` | Write comparison reports: of all lenses per camera, or of all cameras per lens and focal length |
-| `--align none\|peak` | Comparison reports: shift the MTF50 curves so that their Y peaks are at 0 (default: `none`) |
-| `--apertures LIST` | Include only these f-numbers, e.g. `2.8,5.6,8` |
-| `--full-stops` | Include only the smallest and largest f-number of each lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11, ...) in between; useful for series taken in 1/3 stops |
-| `--x-origin center\|left` | Origin of X positions (graphs and peak positions): the image center (default) or the left image edge |
-| `--x-unit mm\|px` | Unit of X positions: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
-| `--x-range sensor\|data` | X range of the graphs: the full sensor width (default) or only the range with data points. The range is the same for all graphs of a report and, unless `--x-origin left` is given, symmetric around the image center |
-| `--cameras FILE` | Camera configuration file (default: see [Camera configuration](#camera-configuration)) |
-| `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or the raw decoder) |
-| `--decoder auto\|libraw\|dcraw` | Raw decoder (default: `auto`, see [Raw decoding](#raw-decoding)) |
-| `--pitch UM` | Pixel pitch in micrometers; adds lp/mm values (default: from the camera configuration or the EXIF focal plane resolution) |
 | `--jobs N` | Number of images analyzed in parallel (default: number of CPUs, at most 8). Each job holds a decoded image in memory, about 0.5 GB for a 100 MP sensor, while more than a few jobs hardly speed things up, because reading and decoding the raw files becomes the bottleneck |
 | `-v`, `--verbose` | Also print the MTF50 of every edge segment |
 | `-V`, `--version` | Show the program version and exit |
 | `-h`, `--help` | Show a summary of all options and exit |
+
+#### Report format
+
+| Option | Description |
+|---|---|
+| `--csv` | Write CSV files with the MTF data of all segments and channels instead of HTML reports |
+| `--compare lens\|camera` | Write comparison reports: of all lenses per camera, or of all cameras per lens and focal length |
+| `--align none\|peak` | Comparison reports: shift the MTF50 curves so that their Y peaks are at 0 (default: `none`) |
+| `--single` | Write one HTML report per image instead, with the MTF50 graph and SFR graphs at the peaks of the channels (see [Usage](#usage)) |
+| `--sfr-max 0.5\|1\|2` | Single-image reports: maximum frequency of the SFR graphs in cycles/pixel (default: 1) |
+| `--sfr-at LIST` | Single-image reports: additional X positions for SFR graphs, e.g. `-10,0,10`, in the unit and from the origin given by `--x-unit` and `--x-origin` |
+
+#### Image selection
+
+| Option | Description |
+|---|---|
+| `--apertures LIST` | Include only these f-numbers, e.g. `2.8,5.6,8` |
+| `--full-stops` | Include only the smallest and largest f-number of each lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11, ...) in between; useful for series taken in 1/3 stops |
+
+#### Graph axes
+
+| Option | Description |
+|---|---|
+| `--x-origin center\|left` | Origin of X positions (graphs and peak positions): the image center (default) or the left image edge |
+| `--x-unit mm\|px` | Unit of X positions: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
+| `--x-range sensor\|data` | X range of the graphs: the full sensor width (default) or only the range with data points. The range is the same for all graphs of a report and, unless `--x-origin left` is given, symmetric around the image center |
+
+#### Camera and raw decoding
+
+| Option | Description |
+|---|---|
+| `--cameras FILE` | Camera configuration file (default: see [Camera configuration](#camera-configuration)) |
+| `--pitch UM` | Pixel pitch in micrometers; adds lp/mm values (default: from the camera configuration or the EXIF focal plane resolution) |
+| `--cfa PATTERN` | CFA pattern, e.g. `RG/GB` (default: from the camera configuration or the raw decoder) |
+| `--decoder auto\|libraw\|dcraw` | Raw decoder (default: `auto`, see [Raw decoding](#raw-decoding)) |
+
+#### SFR analysis
+
+Parameters of the slanted-edge analysis; the defaults rarely need changing.
+
+| Option | Description |
+|---|---|
 | `--seg-len PX` | Length of the edge segments (default: 200) |
 | `--step PX` | Distance between segment starts (default: 50). Smaller steps give denser, smoother-looking curves, but no additional precision: overlapping segments share most of their pixels |
 | `--roi-half-h PX` | Half-height of the analyzed region across the edge (default: 32) |

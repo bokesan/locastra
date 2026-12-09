@@ -51,15 +51,16 @@ type options struct {
 	sfrAt      []float64
 }
 
-const usage = `usage: locastra [-h] [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
-                [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
-                [--csv] [-o DIR] [--cfa CFA] [--pitch PITCH]
-                [--cameras CAMERAS] [--decoder {auto,libraw,dcraw}]
-                [--x-origin {center,left}] [--x-unit {mm,px}]
-                [--x-range {sensor,data}] [--compare {lens,camera}]
-                [--align {none,peak}] [--apertures LIST] [--full-stops]
+const usage = `usage: locastra [-h] [-V] [-v] [-o DIR] [--jobs JOBS] [--cpuprofile FILE]
+                [--csv] [--compare {lens,camera}] [--align {none,peak}]
                 [--single] [--sfr-max {0.5,1,2}] [--sfr-at LIST]
-                [--jobs JOBS] [--cpuprofile FILE] [-v] [-V]
+                [--apertures LIST] [--full-stops]
+                [--x-origin {center,left}] [--x-unit {mm,px}]
+                [--x-range {sensor,data}]
+                [--cameras CAMERAS] [--pitch PITCH] [--cfa CFA]
+                [--decoder {auto,libraw,dcraw}]
+                [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
+                [--oversample OVERSAMPLE] [--trim TRIM] [--max-angle MAX_ANGLE]
                 images [images ...]
 `
 
@@ -71,35 +72,41 @@ positional arguments:
   images                Raw image files (landscape orientation, horizontal
                         edge)
 
-options:
+general options:
   -h, --help            show this help message and exit
-  --seg-len SEG_LEN     Segment length in px (default: 200)
-  --step STEP           Step size in px (default: 50)
-  --roi-half-h ROI_HALF_H
-                        ROI half-height perpendicular to edge (default: 32 px)
-  --oversample OVERSAMPLE
-                        ESF oversampling factor (default: 8)
-  --trim TRIM           Fraction to trim from each end (default: 0.05)
-  --max-angle MAX_ANGLE
-                        Max angle in degrees (default: 25.0)
-  --csv                 Write CSV files with the MTF data of all segments and
-                        channels instead of HTML reports
+  -V, --version         show the program's version number and exit
+  -v, --verbose         Also print the MTF50 of every edge segment
   -o DIR, --output-dir DIR
                         Directory for the output files (default: the current
                         directory)
-  --cfa CFA             CFA pattern, e.g. RG/GB (default: from the camera
-                        config or the raw decoder)
-  --pitch PITCH         Pixel pitch in micrometers, adds lp/mm (default: from
-                        the camera config)
-  --cameras CAMERAS     Camera configuration file (default: cameras.json in
-                        the current directory or in the "locastra" folder of
-                        the user configuration directory, e.g.
-                        ~/.config/locastra/cameras.json or
-                        %APPDATA%\locastra\cameras.json)
-  --decoder {auto,libraw,dcraw}
-                        Raw decoder: LibRaw's unprocessed_raw and
-                        raw-identify, falling back to dcraw for files LibRaw
-                        cannot decode (default: auto), or only one of them
+  --jobs JOBS           Number of images analyzed in parallel (default: number
+                        of CPUs, at most 8)
+  --cpuprofile FILE     Write a CPU profile (for "go tool pprof") to FILE
+
+report format:
+  --csv                 Write CSV files with the MTF data of all segments and
+                        channels instead of HTML reports
+  --compare {lens,camera}
+                        Write comparison reports instead: of all lenses per
+                        camera, or of all cameras per lens and focal length
+  --align {none,peak}   Comparison reports: shift the MTF50 curves of the
+                        lenses or cameras so that their Y peaks are at 0
+                        (default: none)
+  --single              Write one HTML report per image instead: the MTF50
+                        graph and SFR graphs at the peaks of the channels
+  --sfr-max {0.5,1,2}   Single-image reports: maximum frequency of the SFR
+                        graphs in cycles/pixel (default: 1)
+  --sfr-at LIST         Single-image reports: additional X positions for SFR
+                        graphs, e.g. -10,0,10, in the unit and from the origin
+                        given by --x-unit and --x-origin
+
+image selection:
+  --apertures LIST      Include only these f-numbers, e.g. 2.8,5.6,8
+  --full-stops          Include only the smallest and largest f-number of each
+                        lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11,
+                        ...) in between
+
+graph axes:
   --x-origin {center,left}
                         Origin of X positions (graphs, peak positions): the
                         image center (default) or the left image edge
@@ -111,28 +118,32 @@ options:
                         (default) or only the range with data points, the
                         same for all graphs of a report and symmetric
                         around the image center unless --x-origin is left
-  --compare {lens,camera}
-                        Write comparison reports instead: of all lenses per
-                        camera, or of all cameras per lens and focal length
-  --align {none,peak}   Comparison reports: shift the MTF50 curves of the
-                        lenses or cameras so that their Y peaks are at 0
-                        (default: none)
-  --apertures LIST      Include only these f-numbers, e.g. 2.8,5.6,8
-  --single              Write one HTML report per image instead: the MTF50
-                        graph and SFR graphs at the peaks of the channels
-  --sfr-max {0.5,1,2}   Single-image reports: maximum frequency of the SFR
-                        graphs in cycles/pixel (default: 1)
-  --sfr-at LIST         Single-image reports: additional X positions for SFR
-                        graphs, e.g. -10,0,10, in the unit and from the origin
-                        given by --x-unit and --x-origin
-  --jobs JOBS           Number of images analyzed in parallel (default: number
-                        of CPUs, at most 8)
-  --cpuprofile FILE     Write a CPU profile (for "go tool pprof") to FILE
-  --full-stops          Include only the smallest and largest f-number of each
-                        lens and the full stops (1.4, 2, 2.8, 4, 5.6, 8, 11,
-                        ...) in between
-  -v, --verbose         Also print the MTF50 of every edge segment
-  -V, --version         show the program's version number and exit
+
+camera and raw decoding:
+  --cameras CAMERAS     Camera configuration file (default: cameras.json in
+                        the current directory or in the "locastra" folder of
+                        the user configuration directory, e.g.
+                        ~/.config/locastra/cameras.json or
+                        %APPDATA%\locastra\cameras.json)
+  --pitch PITCH         Pixel pitch in micrometers, adds lp/mm (default: from
+                        the camera config)
+  --cfa CFA             CFA pattern, e.g. RG/GB (default: from the camera
+                        config or the raw decoder)
+  --decoder {auto,libraw,dcraw}
+                        Raw decoder: LibRaw's unprocessed_raw and
+                        raw-identify, falling back to dcraw for files LibRaw
+                        cannot decode (default: auto), or only one of them
+
+SFR analysis:
+  --seg-len SEG_LEN     Segment length in px (default: 200)
+  --step STEP           Step size in px (default: 50)
+  --roi-half-h ROI_HALF_H
+                        ROI half-height perpendicular to edge (default: 32 px)
+  --oversample OVERSAMPLE
+                        ESF oversampling factor (default: 8)
+  --trim TRIM           Fraction to trim from each end (default: 0.05)
+  --max-angle MAX_ANGLE
+                        Max angle in degrees (default: 25.0)
 
 One output file is written per camera, lens and focal length: by default an
 HTML report with one graph per f-number, with --csv a CSV file. With
