@@ -5,6 +5,11 @@ image and with the aperture. It analyzes raw photos of a slanted edge
 using the ISO 12233 slanted-edge method and reports the MTF50, the spatial
 frequency at which contrast drops to 50 %, along the edge.
 
+[Requirements](#requirements) ·
+[Usage](#usage) ·
+[Example reports](#example-reports) ·
+[Taking the test images](#taking-the-test-images)
+
 The measurement works on the undemosaiced raw data, so the result does
 not depend on a raw converter's demosaicing or sharpening. Each color
 channel of the sensor's color filter array (R, G, B) is analyzed
