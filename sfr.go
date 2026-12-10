@@ -118,16 +118,29 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 		}
 	}
 
-	// 1. Bin into oversampled ESF. The bins are the half-open intervals of
-	// width 1/oversample covering [-roi, roi).
+	// 1. Bin into oversampled ESF. The bins have width 1/oversample and
+	// cover [-roi, roi). Each sample is given a footprint one bin wide,
+	// centered at its distance, and is split between the two bins that
+	// footprint overlaps, in proportion to the overlap (i.e. linearly by its
+	// distance to the two nearest bin centers). Each bin holds the weighted
+	// mean of its samples. Compared to assigning each sample to the one bin
+	// containing it, this reduces the error from the sample positions
+	// within the bins, most visibly beyond the Nyquist frequency.
 	nBins := 2 * roiHalfHeight * oversample
 	sums := make([]float64, nBins)
-	counts := make([]int, nBins)
+	counts := make([]float64, nBins)
 	for i, d := range dVals {
-		idx := floorInt((d + roi) * float64(oversample))
-		if idx >= 0 && idx < nBins {
-			sums[idx] += float64(pVals[i])
-			counts[idx]++
+		u := (d+roi)*float64(oversample) - 0.5 // in bin centers: bin j's center is at j
+		j := floorInt(u)
+		fr := u - float64(j)
+		v := float64(pVals[i])
+		if j >= 0 && j < nBins {
+			sums[j] += (1 - fr) * v
+			counts[j] += 1 - fr
+		}
+		if j+1 >= 0 && j+1 < nBins {
+			sums[j+1] += fr * v
+			counts[j+1] += fr
 		}
 	}
 
@@ -135,8 +148,8 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 	xpNZ := make([]float64, 0, nBins)
 	fpNZ := make([]float64, 0, nBins)
 	for i := range esf {
-		if counts[i] > 0 {
-			esf[i] = sums[i] / float64(counts[i])
+		if counts[i] > 1e-9 {
+			esf[i] = sums[i] / counts[i]
 			xpNZ = append(xpNZ, float64(i))
 			fpNZ = append(fpNZ, esf[i])
 		}
@@ -203,8 +216,9 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 
 	// 4. FFT, then divide out the transfer functions of the processing
 	// itself: the central-difference derivative over +-1 bin,
-	// sin(2*pi*f*d)/(2*pi*f*d), and the averaging of samples within bins of
-	// width d, a box filter with transfer function sin(pi*f*d)/(pi*f*d).
+	// sin(2*pi*f*d)/(2*pi*f*d), and the weighted averaging of the samples
+	// into bins of width d, a triangle filter of base 2d with transfer
+	// function (sin(pi*f*d)/(pi*f*d))^2.
 	nFFT := max(2048, 1<<int(math.Ceil(math.Log2(float64(nBins*4)))))
 	nOut := nFFT/2 + 1
 	fftMag := rfftMag(lsfWin, nFFT, nOut)
@@ -221,7 +235,8 @@ func computeISO12233SFR(data *image.Gray16, p1, p2 [2]float64, roiHalfHeight, ov
 		}
 	}
 	for i, f := range freqs {
-		mtf[i] /= sinc(2*math.Pi*f*d) * sinc(math.Pi*f*d)
+		b := sinc(math.Pi * f * d)
+		mtf[i] /= sinc(2*math.Pi*f*d) * b * b
 	}
 	mtf[0] = 1.0
 

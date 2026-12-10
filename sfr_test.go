@@ -141,3 +141,32 @@ func TestSFRCurve(t *testing.T) {
 		}
 	}
 }
+
+// TestSFRCurveAccuracy checks the SFR curve of noise-free synthetic edges
+// against the known MTF up to 1.5 cycles/pixel, beyond the Nyquist
+// frequency. Splitting each sample between its two nearest bins keeps the
+// error below about 0.003; assigning each sample to the one bin containing
+// it made errors of up to about 0.017 there.
+func TestSFRCurveAccuracy(t *testing.T) {
+	const maxErr = 0.006
+	for _, sigma := range []float64{0.3, 0.7} {
+		for i, angle := range []float64{3.5, 5, 7.5, 9} {
+			m := math.Tan(angle * math.Pi / 180)
+			c := 100 + 0.29*float64(i)
+			img := renderEdge(300, 200, m, c, sigma, 1000, 9000)
+			r := computeISO12233SFR(img, [2]float64{50, m*50 + c}, [2]float64{250, m*250 + c}, 32, 8, nil, nil, 1.5)
+			if r == nil {
+				t.Fatalf("sigma %g, angle %g: no SFR", sigma, angle)
+			}
+			worst, at := 0.0, 0.0
+			for k, f := range r.freqs {
+				if e := r.mtf[k] - edgeMTF(sigma, f); math.Abs(e) > math.Abs(worst) {
+					worst, at = e, f
+				}
+			}
+			if math.Abs(worst) > maxErr {
+				t.Errorf("sigma %g, angle %g: SFR error %+.4f at %.3f cy/px exceeds %g", sigma, angle, worst, at, maxErr)
+			}
+		}
+	}
+}

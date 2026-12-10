@@ -353,8 +353,9 @@ func parseArgs(args []string) options {
 		argError("argument --single: not allowed with argument --compare")
 	}
 	if o.sfrMax > float64(o.oversample)/4 {
-		// The correction for the binning divides by sinc(pi*f/oversample)
-		// and sinc(2*pi*f/oversample), which approach 0 at oversample/2.
+		// The correction for the binning and the derivative divides by
+		// sinc(pi*f/oversample)^2 and sinc(2*pi*f/oversample), which
+		// approaches 0 at oversample/2.
 		argError(fmt.Sprintf("argument --sfr-max: at most %g with --oversample %d", float64(o.oversample)/4, o.oversample))
 	}
 	if o.compare == "camera" && o.pitch > 0 {
