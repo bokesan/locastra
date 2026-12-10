@@ -53,7 +53,7 @@ type options struct {
 
 const usage = `usage: locastra [-h] [-V] [-v] [-o DIR] [--jobs JOBS] [--cpuprofile FILE]
                 [--csv] [--compare {lens,camera}] [--align {none,peak}]
-                [--single] [--sfr-max {0.5,1,2}] [--sfr-at LIST]
+                [--single] [--sfr-max F] [--sfr-at LIST]
                 [--apertures LIST] [--full-stops]
                 [--x-origin {center,left}] [--x-unit {mm,px}]
                 [--x-range {sensor,data}]
@@ -94,8 +94,8 @@ report format:
                         (default: none)
   --single              Write one HTML report per image instead: the MTF50
                         graph and SFR graphs at the peaks of the channels
-  --sfr-max {0.5,1,2}   Single-image reports: maximum frequency of the SFR
-                        graphs in cycles/pixel (default: 1)
+  --sfr-max F           Single-image reports: maximum frequency of the SFR
+                        graphs in cycles/pixel, 0.5 to 2 (default: 1)
   --sfr-at LIST         Single-image reports: additional X positions for SFR
                         graphs, e.g. -10,0,10, in the unit and from the origin
                         given by --x-unit and --x-origin
@@ -317,7 +317,10 @@ func parseArgs(args []string) options {
 			}
 		case "--sfr-max":
 			sfrOpt = name
-			o.sfrMax = parseFloat(name, choice(name, val, "0.5", "1", "2"))
+			o.sfrMax = parseFloat(name, val)
+			if !(o.sfrMax >= 0.5 && o.sfrMax <= 2) {
+				argError(fmt.Sprintf("argument %s: must be between 0.5 and 2: '%s'", name, val))
+			}
 		case "--sfr-at":
 			sfrOpt = name
 			o.sfrAt = nil

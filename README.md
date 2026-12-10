@@ -140,7 +140,7 @@ A single-image report contains:
 - the SFR (MTF) curves of the Y, R, G and B channels at the edge segments
   nearest to the MTF50 peak of each channel, one graph per segment (a
   segment that is the peak of several channels is shown once), from 0 to
-  1 cycle/pixel (`--sfr-max 0.5` or `--sfr-max 2` for other ranges), with
+  1 cycle/pixel (`--sfr-max` selects another maximum between 0.5 and 2), with
   the Nyquist frequency marked by a dotted line,
 - one more SFR graph for each X position given with `--sfr-at`, in the
   unit and from the origin of the graphs (`--x-unit`, `--x-origin`). With
@@ -196,7 +196,7 @@ The HTML files are in [docs/examples](docs/examples).
 | `--compare lens\|camera` | Write comparison reports: of all lenses per camera, or of all cameras per lens and focal length |
 | `--align none\|peak` | Comparison reports: shift the MTF50 curves so that their Y peaks are at 0 (default: `none`) |
 | `--single` | Write one HTML report per image instead, with the MTF50 graph and SFR graphs at the peaks of the channels (see [Usage](#usage)) |
-| `--sfr-max 0.5\|1\|2` | Single-image reports: maximum frequency of the SFR graphs in cycles/pixel (default: 1) |
+| `--sfr-max F` | Single-image reports: maximum frequency of the SFR graphs in cycles/pixel, 0.5 to 2 (default: 1) |
 | `--sfr-at LIST` | Single-image reports: additional X positions for SFR graphs, e.g. `-10,0,10`, in the unit and from the origin given by `--x-unit` and `--x-origin` |
 
 #### Image selection

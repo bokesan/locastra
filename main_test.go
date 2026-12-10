@@ -28,6 +28,9 @@ func TestParseArgsSingle(t *testing.T) {
 	if o := parseArgs([]string{"--single", "a.nef"}); o.sfrMax != 1 || o.sfrAt != nil {
 		t.Errorf("defaults: sfrMax %g, sfrAt %v", o.sfrMax, o.sfrAt)
 	}
+	if o := parseArgs([]string{"--single", "--sfr-max=0.75", "a.nef"}); o.sfrMax != 0.75 {
+		t.Errorf("--sfr-max=0.75: sfrMax %g", o.sfrMax)
+	}
 }
 
 func TestLooksNumericList(t *testing.T) {
