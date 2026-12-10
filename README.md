@@ -50,7 +50,9 @@ This much more refined Go implementation was written using extensive help from C
 
 ## Requirements
 
-- [Go](https://go.dev/) 1.27 or later, to build the program
+- [Go](https://go.dev/) 1.27 or later, to build the program (not needed
+  with a prebuilt binary from the
+  [releases page](https://github.com/bokesan/locastra/releases))
 - A raw decoder, in `PATH`; preferably both:
   - the sample programs of [LibRaw](https://www.libraw.org/)
     (`unprocessed_raw` and `raw-identify`; in many Linux distributions a
@@ -63,6 +65,14 @@ This much more refined Go implementation was written using extensive help from C
   the metadata reported by the raw decoder, which lacks the lens name and
   image orientation.
 
+**Note for macOS users:** the prebuilt binaries are not signed, so macOS
+refuses to run a downloaded `locastra` at first. To allow it, remove the
+quarantine attribute in the directory where you unpacked it:
+
+```sh
+xattr -d com.apple.quarantine locastra
+```
+
 ## Building
 
 ```sh
@@ -70,6 +80,9 @@ go build
 ```
 
 This produces the `locastra` executable in the current directory.
+
+Alternatively, download a prebuilt binary for Linux, macOS or Windows
+from the [releases page](https://github.com/bokesan/locastra/releases).
 
 ## Usage
 
