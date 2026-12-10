@@ -20,7 +20,7 @@ import (
 
 // version is the program version: the minor number is incremented for
 // enhancements, the patch number for small fixes.
-const version = "0.3.0"
+const version = "0.4.0"
 
 type options struct {
 	images     []string
@@ -200,7 +200,7 @@ func parseArgs(args []string) options {
 			continue
 		}
 		if a == "-V" {
-			fmt.Println("locastra " + version)
+			writeVersion(os.Stdout, useColor(os.Stdout))
 			os.Exit(0)
 		}
 		if strings.HasPrefix(a, "-o") {
@@ -244,7 +244,7 @@ func parseArgs(args []string) options {
 			os.Exit(0)
 		}
 		if name == "--version" {
-			fmt.Println("locastra " + version)
+			writeVersion(os.Stdout, useColor(os.Stdout))
 			os.Exit(0)
 		}
 		if name == "--verbose" || name == "--full-stops" || name == "--csv" || name == "--single" {
@@ -644,6 +644,9 @@ func startCPUProfile(path string) (func(), error) {
 }
 
 func main() {
+	if len(os.Args) == 1 {
+		writeBanner(os.Stderr, useColor(os.Stderr))
+	}
 	o := parseArgs(os.Args[1:])
 	if o.cpuProfile != "" {
 		stop, err := startCPUProfile(o.cpuProfile)
