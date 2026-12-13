@@ -366,7 +366,11 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 		}
 	}
 
-	dynamicRange := percentile(small, 99.5) - percentile(small, 0.5)
+	// The dynamic range sets the edge threshold. Taken between the 5th and
+	// 95th percentiles, it ignores small, much brighter areas (e.g. a
+	// clipped window in the background); with them, the threshold can rise
+	// above the gradient of the test edge, which then gets hardly any votes.
+	dynamicRange := percentile(small, 95) - percentile(small, 5)
 	if dynamicRange <= 0 {
 		return nil
 	}
@@ -384,6 +388,10 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 	if p75 := percentile(positive, 75); p75 > edgeThresh {
 		edgeThresh = p75
 	}
+	// The votes are weighted by the gradient, but at most twice the
+	// threshold: a long edge of moderate contrast (the test edge) must win
+	// over a short one of high contrast (e.g. the sill of a clipped window).
+	maxWeight := 2 * edgeThresh
 	var xs, ys []int
 	var weights []float32
 	for y := 0; y < nh; y++ {
@@ -391,7 +399,7 @@ func analyzeEdgeFalloff(data *image.Gray16, p analyzeParams, channels []channel)
 			if v := nms[y*w+x]; v >= edgeThresh {
 				xs = append(xs, x)
 				ys = append(ys, y+2)
-				weights = append(weights, v)
+				weights = append(weights, min(v, maxWeight))
 			}
 		}
 	}

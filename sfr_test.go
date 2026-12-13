@@ -170,3 +170,51 @@ func TestSFRCurveAccuracy(t *testing.T) {
 		}
 	}
 }
+
+// TestDetectEdgeBesideClippedHighlight reproduces a test shot with a
+// clipped window in the background: the test edge (white board above black
+// paper) runs through the center with moderate contrast, while the sill of
+// the window, a short edge below the center, has many times its contrast.
+// The test edge must still be found: neither may the window, the brightest
+// part of the image, raise the edge threshold above the gradient of the test
+// edge, nor may the sill outvote it by its contrast.
+func TestDetectEdgeBesideClippedHighlight(t *testing.T) {
+	const w, h = 1800, 1200
+	const board, paper, floor, window = 2600, 1100, 1000, 16383
+	m := math.Tan(3.6 * math.Pi / 180)
+	c := 600 - m*w/2 // the test edge passes through the center
+	cdf := func(u float64) float64 { return 0.5 * math.Erfc(-u/math.Sqrt2) }
+	rng := rand.New(rand.NewPCG(3, 4))
+	img := image.NewGray16(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			v := float64(board)
+			switch {
+			case x >= 1650 && y >= 300 && y < 800:
+				v = window
+			case x >= 1650 && y >= 800:
+				v = floor
+			case x >= 300 && x < 1400 && y < 1000:
+				// Above the test edge, blurred by sigma 1 px, the board;
+				// below it the paper.
+				d := (float64(y) - (m*float64(x) + c)) / math.Sqrt(1+m*m)
+				v = board + (paper-board)*cdf(d)
+			}
+			if v < window {
+				v += rng.NormFloat64() * 20
+			}
+			binary.BigEndian.PutUint16(img.Pix[img.PixOffset(x, y):], uint16(math.Round(v)))
+		}
+	}
+	p := analyzeParams{maxAngleDeg: 25, trimFraction: 0.05, segmentLength: 200, segmentStep: 50, roiHalfHeight: 32, oversample: 8}
+	segs := analyzeEdgeFalloff(img, p, []channel{{name: "Y"}})
+	if len(segs) < 10 {
+		t.Fatalf("%d segments, want at least 10", len(segs))
+	}
+	for _, s := range segs {
+		x, y := s.midpoint[0], s.midpoint[1]
+		if x < 300 || x > 1400 || math.Abs(y-(m*x+c)) > 2 || math.Abs(s.angleDeg-3.6) > 0.2 {
+			t.Errorf("segment at (%.0f, %.0f), angle %.2f°: not on the test edge", x, y, s.angleDeg)
+		}
+	}
+}
