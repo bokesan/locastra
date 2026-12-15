@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"html/template"
@@ -385,23 +386,40 @@ func yPeak(r *imageResult, ax xAxis) (float64, bool) {
 	return peakPosition(r, c, ax)
 }
 
-// peakSpread returns the distance on axis ax between the leftmost and the
-// rightmost peak of the named channels of r; ok is false unless all of them
-// have a peak, since the spread of only some would be too small.
-func peakSpread(r *imageResult, names []string, ax xAxis) (spread float64, ok bool) {
-	lo, hi := math.Inf(1), math.Inf(-1)
+// channelPeak is the peak position of a channel on a graph's X axis.
+type channelPeak struct {
+	name string
+	x    float64
+}
+
+// orderedPeaks returns the peaks of the named channels of r on axis ax from
+// left to right; ok is false unless all of them have a peak, since the
+// spread of only some would be too small.
+func orderedPeaks(r *imageResult, names []string, ax xAxis) (peaks []channelPeak, ok bool) {
 	for _, name := range names {
 		c := channelIndex(r, name)
 		if c < 0 {
-			return 0, false
+			return nil, false
 		}
 		x, ok := peakPosition(r, c, ax)
 		if !ok {
-			return 0, false
+			return nil, false
 		}
-		lo, hi = math.Min(lo, x), math.Max(hi, x)
+		peaks = append(peaks, channelPeak{name, x})
 	}
-	return hi - lo, len(names) > 0
+	slices.SortStableFunc(peaks, func(a, b channelPeak) int { return cmp.Compare(a.x, b.x) })
+	return peaks, len(peaks) > 0
+}
+
+// peakSpread returns the distance on axis ax between the leftmost and the
+// rightmost peak of the named channels of r; ok is false unless all of them
+// have a peak.
+func peakSpread(r *imageResult, names []string, ax xAxis) (spread float64, ok bool) {
+	peaks, ok := orderedPeaks(r, names, ax)
+	if !ok {
+		return 0, false
+	}
+	return peaks[len(peaks)-1].x - peaks[0].x, true
 }
 
 // overlayCurve returns the Y MTF50 curve of r in unit u, shifted so that

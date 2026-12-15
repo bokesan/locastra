@@ -807,9 +807,57 @@ func reportFileName(g *reportGroup, ext string) string {
 
 type reportRow struct {
 	FNumber, File, Exposure, ISO, Date string
-	Segments                           int
 	Peaks                              []string // peak MTF50 per channel (c/p)
 	YLpmm                              string
+	CA                                 *axialCA // nil: not available
+}
+
+// axialCA describes the positions of the color channels' peaks: their
+// total spread and the channels from left to right.
+type axialCA struct {
+	Total string // with unit
+	Peaks []axialCAPeak
+}
+
+type axialCAPeak struct {
+	Gap   string // distance from the previous channel; "" for the first
+	Name  string
+	Color string // CSS color
+}
+
+// newAxialCA returns the axial CA of r for the given color channels on axis
+// ax, or nil unless all of them have a peak. The distances from the
+// leftmost peak are rounded first, so that the gaps add up to the total.
+func newAxialCA(r *imageResult, colors []string, ax xAxis) *axialCA {
+	peaks, ok := orderedPeaks(r, colors, ax)
+	if !ok {
+		return nil
+	}
+	decimals := 0
+	if ax.mmPerPx > 0 {
+		decimals = 2
+	}
+	scale := math.Pow10(decimals)
+	format := func(units float64) string { return strconv.FormatFloat(units/scale, 'f', decimals, 64) }
+	ca := &axialCA{}
+	prev := 0.0
+	for i, p := range peaks {
+		d := math.Round((p.x - peaks[0].x) * scale)
+		cp := axialCAPeak{Name: p.name, Color: cssColor(channelColor(p.name, channelIndex(r, p.name)))}
+		if i > 0 {
+			cp.Gap = format(d - prev)
+		}
+		ca.Peaks = append(ca.Peaks, cp)
+		prev = d
+	}
+	ca.Total = format(prev) + " " + ax.unit()
+	return ca
+}
+
+// cssColor returns c as a CSS color, ignoring transparency.
+func cssColor(c color.Color) string {
+	rgb := color.NRGBAModel.Convert(c).(color.NRGBA)
+	return fmt.Sprintf("#%02x%02x%02x", rgb.R, rgb.G, rgb.B)
 }
 
 type reportGraph struct {
@@ -820,7 +868,7 @@ type reportGraph struct {
 type reportData struct {
 	Title, Camera, Lens, Focal, Pitch, CFA, Decoder, Params string
 	Channels                                                []string
-	HasLpmm                                                 bool
+	HasLpmm, HasCA                                          bool
 	Rows                                                    []reportRow
 	Graphs                                                  []reportGraph
 	FocusGraphs                                             []template.HTML
@@ -848,6 +896,8 @@ const reportStyle = `<style>
   table { border-collapse: collapse; margin: 1em 0; font-size: .9em; }
   th, td { padding: .25em .7em; border-bottom: 1px solid #ddd; text-align: left; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.ca { white-space: nowrap; }
+  td.chain { padding-left: 0; color: #666; font-variant-numeric: tabular-nums; }
   dl.info { display: grid; grid-template-columns: max-content auto; gap: .2em 1em; margin: 0; }
   dl.info dt { font-weight: 600; }
   dl.info dd { margin: 0; }
@@ -894,15 +944,17 @@ sensor's color filter array; the raw data is not demosaiced.</p>
 <h2>Summary</h2>
 <table>
 <thead><tr>
-  <th>Aperture</th><th>File</th><th>Exposure</th><th class="num">ISO</th><th class="num">Segments</th>
+  <th>Aperture</th><th>File</th><th>Exposure</th><th class="num">ISO</th>
   {{range .Channels}}<th class="num">Peak MTF50 {{.}}</th>{{end}}
   {{if .HasLpmm}}<th class="num">Peak Y lp/mm</th>{{end}}
+  {{if .HasCA}}<th colspan="2">Axial CA</th>{{end}}
 </tr></thead>
 <tbody>
 {{range .Rows}}<tr>
-  <td>{{.FNumber}}</td><td>{{.File}}</td><td>{{.Exposure}}</td><td class="num">{{.ISO}}</td><td class="num">{{.Segments}}</td>
+  <td>{{.FNumber}}</td><td>{{.File}}</td><td>{{.Exposure}}</td><td class="num">{{.ISO}}</td>
   {{range .Peaks}}<td class="num">{{.}}</td>{{end}}
   {{if $.HasLpmm}}<td class="num">{{.YLpmm}}</td>{{end}}
+  {{if $.HasCA}}{{with .CA}}<td class="num ca">{{.Total}}</td><td class="ca chain">{{range .Peaks}}{{if .Gap}} – {{.Gap}} – {{end}}<b style="color: {{.Color}}">{{.Name}}</b>{{end}}</td>{{else}}<td class="num ca">–</td><td class="ca chain"></td>{{end}}{{end}}
 </tr>
 {{end}}</tbody>
 </table>
@@ -918,7 +970,11 @@ are estimated separately, each with a method suited to it: the running
 median keeps the full height of narrow peaks, while the parabola fit used
 for the position averages over more segments and is therefore more precise
 along the edge. Both may refer to points a few segments apart.</p>
-
+{{if .HasCA}}<p>Axial CA: the distance between the leftmost and the rightmost color
+channel peak along the tilted edge, followed by the channels from left to
+right with the distance between each pair of neighbors. The smaller, the
+better. Field curvature affects it, too (see the note above).</p>
+{{end}}
 <h2>MTF50 across the image</h2>
 <p>The legends give the offset (Δ) of the R, G and B peaks from the Y
 peak. Since the target is tilted, a peak's position corresponds to a focus
@@ -1043,9 +1099,14 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 		d.Pitch = fmt.Sprintf("%g µm (%s)", first.src.pixelPitch, first.src.pitchOrigin)
 		d.HasLpmm = true
 	}
+	var colors []string
 	for _, ch := range first.channels {
 		d.Channels = append(d.Channels, ch.name)
+		if ch.name != "Y" {
+			colors = append(colors, ch.name)
+		}
 	}
+	d.HasCA = len(colors) > 1
 
 	for _, r := range g.images {
 		row := reportRow{
@@ -1053,7 +1114,9 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 			File:     filepath.Base(r.path),
 			Exposure: r.meta.exposure,
 			ISO:      r.meta.iso,
-			Segments: len(r.segments),
+		}
+		if d.HasCA {
+			row.CA = newAxialCA(r, colors, ax)
 		}
 		for c := range r.channels {
 			if peak, n := peakMTF50(r, c); n > 0 {

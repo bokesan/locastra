@@ -103,11 +103,25 @@ func TestPeakSpread(t *testing.T) {
 	if got, ok := peakSpread(r, colors, ax); !ok || math.Abs(got-4.8) > 1e-6 {
 		t.Errorf("peakSpread = %g, %v, want 4.8", got, ok)
 	}
+	ca := newAxialCA(r, colors, ax)
+	if ca == nil {
+		t.Fatal("newAxialCA = nil")
+	}
+	got := ca.Total + ":"
+	for _, p := range ca.Peaks {
+		got += " " + p.Gap + " " + p.Name
+	}
+	if want := "4.80 mm:  G 2.40 B 2.40 R"; got != want {
+		t.Errorf("newAxialCA = %q, want %q", got, want)
+	}
 	// Without a B peak there is no value.
 	for _, s := range r.segments {
 		s.sfr[3] = nil
 	}
 	if got, ok := peakSpread(r, colors, ax); ok {
 		t.Errorf("peakSpread without B = %g, want none", got)
+	}
+	if ca := newAxialCA(r, colors, ax); ca != nil {
+		t.Errorf("newAxialCA without B = %+v, want nil", ca)
 	}
 }
