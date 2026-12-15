@@ -107,11 +107,11 @@ func TestPeakSpread(t *testing.T) {
 	if ca == nil {
 		t.Fatal("newAxialCA = nil")
 	}
-	got := ca.Total + ":"
+	got := ca.Total + " "
 	for _, p := range ca.Peaks {
-		got += " " + p.Gap + " " + p.Name
+		got += p.Gap + p.Name
 	}
-	if want := "4.80 mm:  G 2.40 B 2.40 R"; got != want {
+	if want := "4.80 mm G--B--R"; got != want {
 		t.Errorf("newAxialCA = %q, want %q", got, want)
 	}
 	// Without a B peak there is no value.
@@ -123,5 +123,37 @@ func TestPeakSpread(t *testing.T) {
 	}
 	if ca := newAxialCA(r, colors, ax); ca != nil {
 		t.Errorf("newAxialCA without B = %+v, want nil", ca)
+	}
+}
+
+func TestAxialCADashes(t *testing.T) {
+	tests := []struct {
+		r, g, b float64 // peak positions in px
+		want    string
+	}{
+		{4000, 4500, 5000, "R--G--B"},
+		{4000, 4250, 5000, "R-G---B"},
+		{4000, 4050, 5000, "RG----B"},
+		{5000, 4950, 4000, "B----GR"},
+		{4500, 4500, 4500, "RGB"},
+	}
+	for _, tc := range tests {
+		r := &imageResult{channels: []channel{{name: "R"}, {name: "G"}, {name: "B"}}}
+		for x := 0.0; x <= 10000; x += 100 {
+			s := segment{midpoint: [2]float64{x, 0}}
+			for _, p := range []float64{tc.r, tc.g, tc.b} {
+				s.sfr = append(s.sfr, &sfrResult{mtf50: 0.4 - 1e-9*(x-p)*(x-p)})
+			}
+			r.segments = append(r.segments, s)
+		}
+		got := ""
+		if ca := newAxialCA(r, []string{"R", "G", "B"}, xAxis{width: 10000}); ca != nil {
+			for _, p := range ca.Peaks {
+				got += p.Gap + p.Name
+			}
+		}
+		if got != tc.want {
+			t.Errorf("peaks %g, %g, %g: %q, want %q", tc.r, tc.g, tc.b, got, tc.want)
+		}
 	}
 }

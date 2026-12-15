@@ -820,14 +820,18 @@ type axialCA struct {
 }
 
 type axialCAPeak struct {
-	Gap   string // distance from the previous channel; "" for the first
+	Gap   string // dashes for the distance from the previous channel
 	Name  string
 	Color string // CSS color
 }
 
+// axialCADashes is the number of dashes that stand for the total spread.
+const axialCADashes = 4
+
 // newAxialCA returns the axial CA of r for the given color channels on axis
-// ax, or nil unless all of them have a peak. The distances from the
-// leftmost peak are rounded first, so that the gaps add up to the total.
+// ax, or nil unless all of them have a peak. The dashes between the
+// channels show their relative distances, e.g. "R--G--B", "R-G---B" or,
+// with R and G almost at the same position, "RG----B".
 func newAxialCA(r *imageResult, colors []string, ax xAxis) *axialCA {
 	peaks, ok := orderedPeaks(r, colors, ax)
 	if !ok {
@@ -837,20 +841,23 @@ func newAxialCA(r *imageResult, colors []string, ax xAxis) *axialCA {
 	if ax.mmPerPx > 0 {
 		decimals = 2
 	}
-	scale := math.Pow10(decimals)
-	format := func(units float64) string { return strconv.FormatFloat(units/scale, 'f', decimals, 64) }
-	ca := &axialCA{}
-	prev := 0.0
-	for i, p := range peaks {
-		d := math.Round((p.x - peaks[0].x) * scale)
-		cp := axialCAPeak{Name: p.name, Color: cssColor(channelColor(p.name, channelIndex(r, p.name)))}
-		if i > 0 {
-			cp.Gap = format(d - prev)
+	first := peaks[0].x
+	spread := peaks[len(peaks)-1].x - first
+	ca := &axialCA{Total: strconv.FormatFloat(spread, 'f', decimals, 64) + " " + ax.unit()}
+	prev := 0
+	for _, p := range peaks {
+		// Positions are rounded, not gaps, so that the dashes add up.
+		pos := 0
+		if spread > 0 {
+			pos = int(math.Round((p.x - first) / spread * axialCADashes))
 		}
-		ca.Peaks = append(ca.Peaks, cp)
-		prev = d
+		ca.Peaks = append(ca.Peaks, axialCAPeak{
+			Gap:   strings.Repeat("-", pos-prev),
+			Name:  p.name,
+			Color: cssColor(channelColor(p.name, channelIndex(r, p.name))),
+		})
+		prev = pos
 	}
-	ca.Total = format(prev) + " " + ax.unit()
 	return ca
 }
 
@@ -897,7 +904,7 @@ const reportStyle = `<style>
   th, td { padding: .25em .7em; border-bottom: 1px solid #ddd; text-align: left; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   td.ca { white-space: nowrap; }
-  td.chain { padding-left: 0; color: #666; font-variant-numeric: tabular-nums; }
+  td.chain { padding-left: 0; color: #888; font-family: ui-monospace, Menlo, Consolas, "Liberation Mono", monospace; font-size: 1.1em; }
   dl.info { display: grid; grid-template-columns: max-content auto; gap: .2em 1em; margin: 0; }
   dl.info dt { font-weight: 600; }
   dl.info dd { margin: 0; }
@@ -954,7 +961,7 @@ sensor's color filter array; the raw data is not demosaiced.</p>
   <td>{{.FNumber}}</td><td>{{.File}}</td><td>{{.Exposure}}</td><td class="num">{{.ISO}}</td>
   {{range .Peaks}}<td class="num">{{.}}</td>{{end}}
   {{if $.HasLpmm}}<td class="num">{{.YLpmm}}</td>{{end}}
-  {{if $.HasCA}}{{with .CA}}<td class="num ca">{{.Total}}</td><td class="ca chain">{{range .Peaks}}{{if .Gap}} – {{.Gap}} – {{end}}<b style="color: {{.Color}}">{{.Name}}</b>{{end}}</td>{{else}}<td class="num ca">–</td><td class="ca chain"></td>{{end}}{{end}}
+  {{if $.HasCA}}{{with .CA}}<td class="num ca">{{.Total}}</td><td class="ca chain">{{range .Peaks}}{{.Gap}}<b style="color: {{.Color}}">{{.Name}}</b>{{end}}</td>{{else}}<td class="num ca">–</td><td class="ca chain"></td>{{end}}{{end}}
 </tr>
 {{end}}</tbody>
 </table>
@@ -971,9 +978,11 @@ median keeps the full height of narrow peaks, while the parabola fit used
 for the position averages over more segments and is therefore more precise
 along the edge. Both may refer to points a few segments apart.</p>
 {{if .HasCA}}<p>Axial CA: the distance between the leftmost and the rightmost color
-channel peak along the tilted edge, followed by the channels from left to
-right with the distance between each pair of neighbors. The smaller, the
-better. Field curvature affects it, too (see the note above).</p>
+channel peak along the tilted edge; the smaller, the better. The letters
+show the order of the peaks from left to right, and the dashes between them
+their distances relative to this total: R--G--B is evenly spread, in
+RG----B the R and G peaks almost coincide. The offsets from the Y peak are
+in the graph legends below. Field curvature affects it, too (see the note above).</p>
 {{end}}
 <h2>MTF50 across the image</h2>
 <p>The legends give the offset (Δ) of the R, G and B peaks from the Y

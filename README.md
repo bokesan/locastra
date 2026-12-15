@@ -107,8 +107,8 @@ is written per group. Each report contains:
 
 - a summary table with the peak MTF50 per channel and the axial CA for
   each f-number: the distance between the leftmost and the rightmost color
-  channel peak, and the channels from left to right with the distances
-  between them,
+  channel peak, and the channels from left to right with dashes showing
+  their relative distances (`R-G---B`),
 - one graph per f-number showing the MTF50 of the Y, R, G and B channels
   across the image; the legend gives the offsets of the R, G and B peaks
   from the Y peak,
