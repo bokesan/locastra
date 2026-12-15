@@ -385,6 +385,25 @@ func yPeak(r *imageResult, ax xAxis) (float64, bool) {
 	return peakPosition(r, c, ax)
 }
 
+// peakSpread returns the distance on axis ax between the leftmost and the
+// rightmost peak of the named channels of r; ok is false unless all of them
+// have a peak, since the spread of only some would be too small.
+func peakSpread(r *imageResult, names []string, ax xAxis) (spread float64, ok bool) {
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, name := range names {
+		c := channelIndex(r, name)
+		if c < 0 {
+			return 0, false
+		}
+		x, ok := peakPosition(r, c, ax)
+		if !ok {
+			return 0, false
+		}
+		lo, hi = math.Min(lo, x), math.Max(hi, x)
+	}
+	return hi - lo, len(names) > 0
+}
+
 // overlayCurve returns the Y MTF50 curve of r in unit u, shifted so that
 // its peak is at 0 if align is set.
 func overlayCurve(r *imageResult, ax xAxis, u mtfUnit, align bool) (plotter.XYs, bool) {
@@ -549,7 +568,8 @@ type comparisonData struct {
 	ByCamera, MixedFocal, Aligned                               bool
 	Series                                                      []seriesInfo
 	Matrices                                                    []summaryMatrix
-	ApertureGraphs, CAGraphs, Overlays                          []template.HTML
+	ApertureGraphs, Overlays                                    []template.HTML
+	CAGraph                                                     template.HTML
 	Unit, XUnit, XDescription                                   string
 	FocusShift                                                  []focusShiftRow
 }
@@ -664,51 +684,33 @@ func writeComparison(dir string, c *comparison, p analyzeParams, o reportOptions
 		d.ApertureGraphs = append(d.ApertureGraphs, svg)
 	}
 
-	// Axial CA by aperture: peak offsets of the color channels from Y.
-	if slices.Contains(chans, "Y") {
-		for _, ch := range order[1:] {
-			caLo, caHi := 0.0, 0.0
-			value := func(r *imageResult, series int) (float64, bool) {
-				ax := axes[series]
-				y, ok := yPeak(r, ax)
-				if !ok {
-					return 0, false
-				}
-				x, ok := peakPosition(r, channelIndex(r, ch), ax)
-				if !ok {
-					return 0, false
-				}
-				return x - y, true
-			}
-			for i, g := range c.series {
-				for _, r := range g.images {
-					if v, ok := value(r, i); ok {
-						caLo, caHi = math.Min(caLo, v), math.Max(caHi, v)
-					}
+	// Axial CA by aperture: the spread of the color channels' peaks.
+	if colors := order[1:]; len(colors) > 1 {
+		value := func(r *imageResult, series int) (float64, bool) {
+			return peakSpread(r, colors, axes[series])
+		}
+		// From 0 to the largest value, at least 0.2 mm or 40 px.
+		caMax := 0.2
+		if axes[0].mmPerPx == 0 {
+			caMax = 40
+		}
+		for i, g := range c.series {
+			for _, r := range g.images {
+				if v, ok := value(r, i); ok {
+					caMax = math.Max(caMax, v)
 				}
 			}
-			// The data range, including 0, at least 0.2 mm or 40 px wide.
-			minSpan := 0.2
-			if axes[0].mmPerPx == 0 {
-				minSpan = 40
-			}
-			if span := caHi - caLo; span < minSpan {
-				caLo -= (minSpan - span) / 2
-				caHi += (minSpan - span) / 2
-			}
-			step := niceStep((caHi - caLo) / 5)
-			caLo = math.Floor(caLo/step-0.25) * step
-			caHi = math.Ceil(caHi/step+0.25) * step
-			svg, err := c.byApertureGraph("Axial CA by aperture — "+ch+" peak offset from Y", value,
-				func(pl *plot.Plot) {
-					pl.Y.Min, pl.Y.Max = caLo, caHi
-					pl.Y.Label.Text = fmt.Sprintf("%s − Y peak (%s)", ch, axes[0].unit())
-					pl.Y.Tick.Marker = stepTicker{step: step, minor: 2}
-				})
-			if err != nil {
-				return "", "", false, err
-			}
-			d.CAGraphs = append(d.CAGraphs, svg)
+		}
+		step := niceStep(caMax / 5)
+		caMax = math.Ceil(caMax/step+0.25) * step
+		d.CAGraph, err = c.byApertureGraph("Axial CA by aperture", value,
+			func(pl *plot.Plot) {
+				pl.Y.Min, pl.Y.Max = 0, caMax
+				pl.Y.Label.Text = "Color peak spread (" + axes[0].unit() + ")"
+				pl.Y.Tick.Marker = stepTicker{step: step, minor: 2}
+			})
+		if err != nil {
+			return "", "", false, err
 		}
 	}
 
@@ -863,15 +865,15 @@ in bold.</p>
 {{.}}
 </figure>
 {{end}}
-{{if .CAGraphs}}<h2>Axial CA by aperture</h2>
-<p>The offset of each color channel's peak from the Y peak along the
-tilted edge, in {{.XUnit}}. Since the target is tilted, it measures the
-axial (longitudinal) chromatic aberration; the closer to 0, the better.
-Field curvature affects these offsets (see the note above).</p>
-{{range .CAGraphs}}<figure>
-{{.}}
+{{if .CAGraph}}<h2>Axial CA by aperture</h2>
+<p>The distance between the leftmost and the rightmost color channel peak
+along the tilted edge, in {{.XUnit}}: a measure of the axial
+(longitudinal) chromatic aberration; the smaller, the better. Field
+curvature affects it, too (see the note above).</p>
+<figure>
+{{.CAGraph}}
 </figure>
-{{end}}{{end}}
+{{end}}
 <h2>MTF50 across the image</h2>
 <p>MTF50 Y of each {{if .ByCamera}}camera{{else}}lens{{end}} at the same
 aperture{{if not .ByCamera}}, and at each lens's widest aperture{{end}}.

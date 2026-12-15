@@ -85,3 +85,29 @@ func TestNiceStep(t *testing.T) {
 		}
 	}
 }
+
+func TestPeakSpread(t *testing.T) {
+	// Parabolic MTF50 curves; the Y peak lies outside the color peaks and
+	// must not count.
+	peaks := []float64{9000, 5200, 4000, 4600}
+	r := &imageResult{channels: []channel{{name: "Y"}, {name: "R"}, {name: "G"}, {name: "B"}}}
+	for x := 0.0; x <= 10000; x += 100 {
+		s := segment{midpoint: [2]float64{x, 0}}
+		for _, p := range peaks {
+			s.sfr = append(s.sfr, &sfrResult{mtf50: 0.4 - 1e-9*(x-p)*(x-p)})
+		}
+		r.segments = append(r.segments, s)
+	}
+	colors := []string{"R", "G", "B"}
+	ax := xAxis{center: true, width: 10000, mmPerPx: 0.004}
+	if got, ok := peakSpread(r, colors, ax); !ok || math.Abs(got-4.8) > 1e-6 {
+		t.Errorf("peakSpread = %g, %v, want 4.8", got, ok)
+	}
+	// Without a B peak there is no value.
+	for _, s := range r.segments {
+		s.sfr[3] = nil
+	}
+	if got, ok := peakSpread(r, colors, ax); ok {
+		t.Errorf("peakSpread without B = %g, want none", got)
+	}
+}

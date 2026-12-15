@@ -129,8 +129,8 @@ A comparison report contains:
   (the best value in bold),
 - the peak MTF50 by aperture, for Y and each color channel, with one line
   per lens or camera,
-- the axial CA by aperture: the offset of the R, G and B peaks from the Y
-  peak,
+- the axial CA by aperture: the distance between the leftmost and the
+  rightmost color channel peak,
 - one graph per shared aperture (and one for each lens wide open) with the
   MTF50 Y curves of all lenses or cameras; with `--align peak`, the curves
   are shifted so that their peaks are at 0, comparing the sharp zones
