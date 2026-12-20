@@ -186,6 +186,7 @@ type reportOptions struct {
 	xMM     bool // X axis in millimeters (if the pixel pitch is known)
 	xData   bool // X axis covers only the data points instead of the sensor
 	align   bool // comparison overlays: curves shifted to put the Y peak at 0
+	target  targetGeometry
 }
 
 // xAxis maps sensor X coordinates (pixels) to graph X positions.
@@ -368,9 +369,10 @@ func (a xAxis) description() string {
 }
 
 // mtfGraph renders the MTF50 of each channel over the X position as SVG.
+// The legend gives the peak offsets on scale ps.
 // Each of marks (X positions mapped by ax) is drawn as a dotted vertical
 // line, numbered from 1 at the bottom.
-func mtfGraph(r *imageResult, ax xAxis, yMax float64, marks []float64) (template.HTML, error) {
+func mtfGraph(r *imageResult, ax xAxis, ps peakScale, yMax float64, marks []float64) (template.HTML, error) {
 	p := plot.New()
 	p.Title.Text = fmt.Sprintf("f/%g", r.meta.fNumber)
 	p.Title.TextStyle.Font.Size = vg.Points(14)
@@ -389,7 +391,7 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64, marks []float64) (template
 	yPeak, yOK := 0.0, false
 	for c, ch := range r.channels {
 		if ch.name == "Y" {
-			yPeak, yOK = peakPosition(r, c, ax)
+			yPeak, yOK = ps.peak(r, c)
 		}
 	}
 	var lines []plot.Plotter
@@ -407,8 +409,8 @@ func mtfGraph(r *imageResult, ax xAxis, yMax float64, marks []float64) (template
 		lines = append(lines, line)
 		label := ch.name
 		if ch.name != "Y" && yOK {
-			if x, ok := peakPosition(r, c, ax); ok {
-				label += fmt.Sprintf(": Δ %s %s", ax.formatDelta(x-yPeak), ax.unit())
+			if x, ok := ps.peak(r, c); ok {
+				label += fmt.Sprintf(": Δ %s %s%s", ps.formatDelta(x-yPeak), ps.unit(), ps.percent(x-yPeak, true))
 			}
 		}
 		p.Legend.Add(label, line)
@@ -628,8 +630,9 @@ func apertureColor(t float64) color.Color {
 }
 
 // focusShiftGraph plots the MTF50 of one channel for every aperture of the
-// group. With a tilted target, a focus shift moves the peak along X.
-func focusShiftGraph(g *reportGroup, c int, ax xAxis, yMax float64) (template.HTML, error) {
+// group. With a tilted target, a focus shift moves the peak along X. The
+// legend gives the peak positions on scale ps.
+func focusShiftGraph(g *reportGroup, c int, ax xAxis, ps peakScale, yMax float64) (template.HTML, error) {
 	name := g.images[0].channels[c].name
 	p := plot.New()
 	p.Title.Text = "Focus shift — channel " + name
@@ -665,8 +668,8 @@ func focusShiftGraph(g *reportGroup, c int, ax xAxis, yMax float64) (template.HT
 		}
 		p.Add(line)
 		label := fmt.Sprintf("f/%g", r.meta.fNumber)
-		if x, ok := peakPosition(r, c, ax); ok {
-			label += fmt.Sprintf(": %s %s", ax.format(x), ax.unit())
+		if x, ok := ps.peak(r, c); ok {
+			label += fmt.Sprintf(": %s %s%s", ps.format(x), ps.unit(), ps.percent(x, true))
 		}
 		legend.Add(label, line)
 	}
@@ -813,9 +816,10 @@ type reportRow struct {
 }
 
 // axialCA describes the positions of the color channels' peaks: their
-// total spread and the channels from left to right.
+// total spread and the channels from left to right (or, if the target
+// geometry is known, from near to far).
 type axialCA struct {
-	Total string // with unit
+	Total string // with unit, and percentage if the target geometry is known
 	Peaks []axialCAPeak
 }
 
@@ -828,22 +832,18 @@ type axialCAPeak struct {
 // axialCADashes is the number of dashes that stand for the total spread.
 const axialCADashes = 4
 
-// newAxialCA returns the axial CA of r for the given color channels on axis
-// ax, or nil unless all of them have a peak. The dashes between the
+// newAxialCA returns the axial CA of r for the given color channels on scale
+// ps, or nil unless all of them have a peak. The dashes between the
 // channels show their relative distances, e.g. "R--G--B", "R-G---B" or,
 // with R and G almost at the same position, "RG----B".
-func newAxialCA(r *imageResult, colors []string, ax xAxis) *axialCA {
-	peaks, ok := orderedPeaks(r, colors, ax)
+func newAxialCA(r *imageResult, colors []string, ps peakScale) *axialCA {
+	peaks, ok := orderedPeaks(r, colors, ps)
 	if !ok {
 		return nil
 	}
-	decimals := 0
-	if ax.mmPerPx > 0 {
-		decimals = 2
-	}
 	first := peaks[0].x
 	spread := peaks[len(peaks)-1].x - first
-	ca := &axialCA{Total: strconv.FormatFloat(spread, 'f', decimals, 64) + " " + ax.unit()}
+	ca := &axialCA{Total: ps.formatSpread(spread) + " " + ps.unit() + ps.percent(spread, false)}
 	prev := 0
 	for _, p := range peaks {
 		// Positions are rounded, not gaps, so that the dashes add up.
@@ -881,11 +881,13 @@ type reportData struct {
 	FocusGraphs                                             []template.HTML
 	ApertureGraph                                           template.HTML
 	XDescription, GraphSettings                             string
+	Target                                                  string // "" if the geometry is unknown
 }
 
 // fieldCurvatureNote defines the template "fieldCurvature", included in all
 // HTML reports: a warning that peak positions assume a flat field. Its
-// argument tells whether the report has aligned curves.
+// argument tells whether the report has aligned curves. It also defines
+// "targetGeometry", a note for reports with a known target geometry.
 const fieldCurvatureNote = `{{define "fieldCurvature"}}<p class="note"><strong>Field curvature:</strong> all results based on the
 position of the peaks (axial CA, focus shift, the peak positions in the
 graph legends{{if .}}, the aligned curves{{end}}) assume that the lens
@@ -894,6 +896,12 @@ on the focus distance. No real lens has a flat field, and older designs in
 particular often show considerable field curvature, sometimes
 mustache-shaped, which can even produce several peaks. Field curvature
 moves the peaks, too, so take these results with a big grain of salt.</p>
+{{end}}{{define "targetGeometry"}}<p class="note"><strong>Target geometry:</strong> peak positions are converted
+from the sensor to distances along the optical axis at the target, using
+the target's distance and tilt and the nominal focal length (as a thin
+lens). Errors of the tilt angle affect the results almost
+proportionally. The X axes of the graphs still show positions on the
+sensor.</p>
 {{end}}`
 
 // reportStyle is the style sheet of all HTML reports.
@@ -934,6 +942,7 @@ var reportTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE html>
   {{if .Pitch}}<dt>Pixel pitch</dt><dd>{{.Pitch}}</dd>{{end}}
   <dt>CFA pattern</dt><dd>{{.CFA}}</dd>
   <dt>Raw decoder</dt><dd>{{.Decoder}}</dd>
+  {{if .Target}}<dt>Target</dt><dd>{{.Target}}</dd>{{end}}
   <dt>Analysis</dt><dd>{{.Params}}</dd>
   <dt>Graphs</dt><dd>{{.GraphSettings}}</dd>
 </dl>
@@ -947,7 +956,7 @@ captions). It shows the sharpness of the combined image, so it is typically
 somewhat lower than the best color channel because of chromatic
 aberration. R, G and B use only the photosites of that color in the
 sensor's color filter array; the raw data is not demosaiced.</p>
-{{template "fieldCurvature" false}}
+{{template "fieldCurvature" false}}{{if .Target}}{{template "targetGeometry"}}{{end}}
 <h2>Summary</h2>
 <table>
 <thead><tr>
@@ -977,16 +986,20 @@ are estimated separately, each with a method suited to it: the running
 median keeps the full height of narrow peaks, while the parabola fit used
 for the position averages over more segments and is therefore more precise
 along the edge. Both may refer to points a few segments apart.</p>
-{{if .HasCA}}<p>Axial CA: the distance between the leftmost and the rightmost color
+{{if .HasCA}}<p>Axial CA: {{if .Target}}the distance along the optical axis between the nearest and
+the farthest color channel focus, in percent of the target distance in
+parentheses; the smaller, the better. The letters show the order of the
+channels from near to far, and{{else}}the distance between the leftmost and the rightmost color
 channel peak along the tilted edge; the smaller, the better. The letters
-show the order of the peaks from left to right, and the dashes between them
+show the order of the peaks from left to right, and{{end}} the dashes between them
 their distances relative to this total: R--G--B is evenly spread, in
 RG----B the R and G peaks almost coincide. The offsets from the Y peak are
 in the graph legends below. Field curvature affects it, too (see the note above).</p>
 {{end}}
 <h2>MTF50 across the image</h2>
 <p>The legends give the offset (Δ) of the R, G and B peaks from the Y
-peak. Since the target is tilted, a peak's position corresponds to a focus
+peak{{if .Target}} along the optical axis (positive: farther from the camera), in
+percent of the target distance in parentheses{{end}}. Since the target is tilted, a peak's position corresponds to a focus
 distance, so these offsets show axial (longitudinal) chromatic aberration,
 although field curvature affects them, too (see the note above).
 {{if .FocusGraphs}}See the focus-shift graphs for how peak positions are determined.{{else}}A
@@ -1006,7 +1019,8 @@ closest to the camera), so a focus shift when stopping down moves the peak
 along the X axis. So does a change of the field curvature when stopping
 down (see the note above).</p>
 <p>The legends give the position of each curve's peak, in
-{{.XDescription}}. It is the vertex of a parabola fitted to the segments
+{{.XDescription}}{{if .Target}}, and in percent of the target distance.
+The focus shift between two apertures is the difference of their values{{end}}. It is the vertex of a parabola fitted to the segments
 within ±500 px of the highest value of a ±250 px moving average.</p>
 {{range .FocusGraphs}}<figure>
 {{.}}
@@ -1078,6 +1092,8 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 		ax = ax.fitToData(g.images)
 	}
 
+	ps := newPeakScale(o, first)
+
 	// Common Y range for all graphs of the report.
 	yMax := 0.0
 	for _, r := range g.images {
@@ -1125,7 +1141,7 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 			ISO:      r.meta.iso,
 		}
 		if d.HasCA {
-			row.CA = newAxialCA(r, colors, ax)
+			row.CA = newAxialCA(r, colors, ps)
 		}
 		for c := range r.channels {
 			if peak, n := peakMTF50(r, c); n > 0 {
@@ -1139,7 +1155,7 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 		}
 		d.Rows = append(d.Rows, row)
 
-		svg, err := mtfGraph(r, ax, yMax, nil)
+		svg, err := mtfGraph(r, ax, ps, yMax, nil)
 		if err != nil {
 			return "", "", false, fmt.Errorf("%s: %w", r.path, err)
 		}
@@ -1165,13 +1181,16 @@ func writeReport(dir string, g *reportGroup, p analyzeParams, o reportOptions) (
 		if len(g.images) < 2 {
 			break
 		}
-		svg, err := focusShiftGraph(g, c, ax, yMax)
+		svg, err := focusShiftGraph(g, c, ax, ps, yMax)
 		if err != nil {
 			return "", "", false, err
 		}
 		d.FocusGraphs = append(d.FocusGraphs, svg)
 	}
-	d.XDescription = ax.description()
+	d.XDescription = ps.description()
+	if ps.depth() {
+		d.Target = ps.target.describe()
+	}
 	d.GraphSettings = ax.settings()
 
 	var buf bytes.Buffer

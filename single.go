@@ -230,6 +230,7 @@ type singleData struct {
 	Title, File, Camera, Lens, Settings, Date      string
 	Pitch, CFA, Decoder, Params, WB, GraphSettings string
 	XDescription, NyquistLpmm                      string
+	Target                                         string // "" if the geometry is unknown
 	Segments                                       int
 	HasAt                                          bool
 	MTFGraph                                       template.HTML
@@ -256,6 +257,7 @@ var singleTemplate = template.Must(template.New("single").Parse(`<!DOCTYPE html>
   {{if .Pitch}}<dt>Pixel pitch</dt><dd>{{.Pitch}}</dd>{{end}}
   <dt>CFA pattern</dt><dd>{{.CFA}}</dd>
   <dt>Raw decoder</dt><dd>{{.Decoder}}</dd>
+  {{if .Target}}<dt>Target</dt><dd>{{.Target}}</dd>{{end}}
   <dt>Analysis</dt><dd>{{.Params}}; {{.Segments}} segments</dd>
   <dt>Graphs</dt><dd>{{.GraphSettings}}</dd>
   {{if .WB}}<dt>White balance</dt><dd>{{.WB}}</dd>{{end}}
@@ -270,10 +272,11 @@ the sharpness of the combined image, so it is typically somewhat lower than
 the best color channel because of chromatic aberration. R, G and B use only
 the photosites of that color in the sensor's color filter array; the raw
 data is not demosaiced.</p>
-{{template "fieldCurvature" false}}
+{{template "fieldCurvature" false}}{{if .Target}}{{template "targetGeometry"}}{{end}}
 <h2>MTF50 across the image</h2>
 <p>The legend gives the offset (Δ) of the R, G and B peaks from the Y
-peak. Since the target is tilted, a peak's position corresponds to a focus
+peak{{if .Target}} along the optical axis (positive: farther from the camera), in
+percent of the target distance in parentheses{{end}}. Since the target is tilted, a peak's position corresponds to a focus
 distance, so these offsets show axial (longitudinal) chromatic aberration,
 although field curvature affects them, too (see the note above). A peak's
 position is the vertex of a parabola fitted to the segments within ±500 px
@@ -375,6 +378,10 @@ func writeSingleReport(dir string, r *imageResult, p analyzeParams, o reportOpti
 		d.NyquistLpmm = fmt.Sprintf("%.0f lp/mm", nyquist*1000/r.src.pixelPitch)
 	}
 
+	ps := newPeakScale(o, r)
+	if ps.depth() {
+		d.Target = ps.target.describe()
+	}
 	var marks []float64
 	for i, sp := range spots {
 		s := r.segments[sp.seg]
@@ -388,7 +395,7 @@ func writeSingleReport(dir string, r *imageResult, p analyzeParams, o reportOpti
 		}
 		d.SFRGraphs = append(d.SFRGraphs, singleSFRGraph{Number: i + 1, Reasons: reasons, Where: where, SVG: svg})
 	}
-	if d.MTFGraph, err = mtfGraph(r, ax, yMax, marks); err != nil {
+	if d.MTFGraph, err = mtfGraph(r, ax, ps, yMax, marks); err != nil {
 		return "", "", false, err
 	}
 

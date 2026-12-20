@@ -20,7 +20,7 @@ import (
 
 // version is the program version: the minor number is incremented for
 // enhancements, the patch number for small fixes.
-const version = "0.6.1"
+const version = "0.7.0"
 
 type options struct {
 	images     []string
@@ -49,6 +49,7 @@ type options struct {
 	single     bool
 	sfrMax     float64
 	sfrAt      []float64
+	target     targetGeometry
 }
 
 const usage = `usage: locastra [-h] [-V] [-v] [-o DIR] [--jobs JOBS] [--cpuprofile FILE]
@@ -57,6 +58,7 @@ const usage = `usage: locastra [-h] [-V] [-v] [-o DIR] [--jobs JOBS] [--cpuprofi
                 [--apertures LIST] [--full-stops]
                 [--x-origin {center,left}] [--x-unit {mm,px}]
                 [--x-range {sensor,data}]
+                [--distance DIST --tilt DEG]
                 [--cameras CAMERAS] [--pitch PITCH] [--cfa CFA]
                 [--decoder {auto,libraw,dcraw}]
                 [--seg-len SEG_LEN] [--step STEP] [--roi-half-h ROI_HALF_H]
@@ -119,6 +121,18 @@ graph axes:
                         same for all graphs of a report and symmetric
                         around the image center unless --x-origin is left
 
+target geometry:
+  --distance DIST       Distance from the sensor plane to the center of the
+                        target, in cm or with a unit (136, 136cm, 1.36m).
+                        Together with --tilt, axial CA and focus shift are
+                        reported as distances along the optical axis and in
+                        percent of the target distance, instead of as
+                        positions on the sensor
+  --tilt DEG            Tilt of the target around its vertical axis in
+                        degrees; 0 would be parallel to the sensor. Positive
+                        if the left end of the edge (as seen in the image)
+                        is closer to the camera, negative if the right end is
+
 camera and raw decoding:
   --cameras CAMERAS     Camera configuration file (default: cameras.json in
                         the current directory or in the "locastra" folder of
@@ -168,7 +182,7 @@ func parseArgs(args []string) options {
 	o := options{segLen: 200, step: 50, roiHalfH: 32, oversample: 8, trim: 0.05, maxAngle: 25, sfrMax: 1,
 		xOrigin: "center", xUnit: "mm", xRange: "sensor", align: "none", decoder: "auto", outputDir: "."}
 	names := []string{"--seg-len", "--step", "--roi-half-h", "--oversample", "--trim", "--max-angle", "--csv",
-		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--x-range", "--compare", "--align", "--apertures", "--jobs", "--cpuprofile", "--full-stops", "--single", "--sfr-max", "--sfr-at", "--verbose", "--version", "--help"}
+		"--output-dir", "--cfa", "--pitch", "--cameras", "--decoder", "--x-origin", "--x-unit", "--x-range", "--compare", "--align", "--apertures", "--jobs", "--cpuprofile", "--full-stops", "--single", "--sfr-max", "--sfr-at", "--distance", "--tilt", "--verbose", "--version", "--help"}
 	parseFloat := func(name, v string) float64 {
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
@@ -185,6 +199,7 @@ func parseArgs(args []string) options {
 	}
 	onlyPositional := false
 	sfrOpt := "" // --sfr-max or --sfr-at, if given
+	tiltGiven := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if onlyPositional || !strings.HasPrefix(a, "-") || a == "-" {
@@ -327,6 +342,18 @@ func parseArgs(args []string) options {
 			for _, f := range strings.Split(val, ",") {
 				o.sfrAt = append(o.sfrAt, parseFloat(name, f))
 			}
+		case "--distance":
+			d, ok := parseDistance(val)
+			if !ok {
+				argError(fmt.Sprintf("argument %s: invalid distance: '%s'", name, val))
+			}
+			o.target.distance = d
+		case "--tilt":
+			tiltGiven = true
+			o.target.tiltDeg = parseFloat(name, val)
+			if a := math.Abs(o.target.tiltDeg); !(a > 0 && a < 90) {
+				argError(fmt.Sprintf("argument %s: must be between 0 and 90 degrees (or 0 and -90): '%s'", name, val))
+			}
 		case "--jobs":
 			o.jobs = parseInt(name, val)
 			if o.jobs < 1 {
@@ -351,6 +378,12 @@ func parseArgs(args []string) options {
 	}
 	if o.single && o.compare != "" {
 		argError("argument --single: not allowed with argument --compare")
+	}
+	if o.target.known() != tiltGiven {
+		argError("arguments --distance and --tilt: only allowed together")
+	}
+	if o.target.known() && o.csv {
+		argError("arguments --distance and --tilt: not allowed with argument --csv")
 	}
 	if o.sfrMax > float64(o.oversample)/4 {
 		// The correction for the binning and the derivative divides by
@@ -767,6 +800,10 @@ func main() {
 		}
 		o.images, metas = images, selMetas
 	}
+	if problems := targetProblems(o.images, metas, o.target); len(problems) > 0 {
+		out.Flush()
+		fatal(append(problems, "no output written"))
+	}
 	out.Flush()
 
 	params := analyzeParams{
@@ -844,11 +881,15 @@ func main() {
 		out.Flush()
 		fatal(append(failed, "no output written"))
 	}
+	if problems := depthProblems(ok, o.target); len(problems) > 0 {
+		out.Flush()
+		fatal(append(problems, "no output written"))
+	}
 	if err := os.MkdirAll(o.outputDir, 0o755); err != nil {
 		out.Flush()
 		fatal([]string{err.Error()})
 	}
-	ropts := reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm", xData: o.xRange == "data", align: o.align == "peak"}
+	ropts := reportOptions{xCenter: o.xOrigin == "center", xMM: o.xUnit == "mm", xData: o.xRange == "data", align: o.align == "peak", target: o.target}
 	if o.compare != "" {
 		comps := groupComparisons(groupResults(ok), o.compare)
 		if problems := comparisonProblems(comps); len(problems) > 0 {

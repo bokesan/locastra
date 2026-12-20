@@ -99,11 +99,11 @@ func TestPeakSpread(t *testing.T) {
 		r.segments = append(r.segments, s)
 	}
 	colors := []string{"R", "G", "B"}
-	ax := xAxis{center: true, width: 10000, mmPerPx: 0.004}
-	if got, ok := peakSpread(r, colors, ax); !ok || math.Abs(got-4.8) > 1e-6 {
+	ps := peakScale{ax: xAxis{center: true, width: 10000, mmPerPx: 0.004}}
+	if got, ok := peakSpread(r, colors, ps); !ok || math.Abs(got-4.8) > 1e-6 {
 		t.Errorf("peakSpread = %g, %v, want 4.8", got, ok)
 	}
-	ca := newAxialCA(r, colors, ax)
+	ca := newAxialCA(r, colors, ps)
 	if ca == nil {
 		t.Fatal("newAxialCA = nil")
 	}
@@ -118,10 +118,10 @@ func TestPeakSpread(t *testing.T) {
 	for _, s := range r.segments {
 		s.sfr[3] = nil
 	}
-	if got, ok := peakSpread(r, colors, ax); ok {
+	if got, ok := peakSpread(r, colors, ps); ok {
 		t.Errorf("peakSpread without B = %g, want none", got)
 	}
-	if ca := newAxialCA(r, colors, ax); ca != nil {
+	if ca := newAxialCA(r, colors, ps); ca != nil {
 		t.Errorf("newAxialCA without B = %+v, want nil", ca)
 	}
 }
@@ -147,7 +147,7 @@ func TestAxialCADashes(t *testing.T) {
 			r.segments = append(r.segments, s)
 		}
 		got := ""
-		if ca := newAxialCA(r, []string{"R", "G", "B"}, xAxis{width: 10000}); ca != nil {
+		if ca := newAxialCA(r, []string{"R", "G", "B"}, peakScale{ax: xAxis{width: 10000}}); ca != nil {
 			for _, p := range ca.Peaks {
 				got += p.Gap + p.Name
 			}

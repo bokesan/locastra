@@ -235,6 +235,16 @@ The HTML files are in [docs/examples](docs/examples).
 | `--x-unit mm\|px` | Unit of X positions: millimeters on the sensor (default; falls back to pixels if the pixel pitch is unknown) or pixels |
 | `--x-range sensor\|data` | X range of the graphs: the full sensor width (default) or only the range with data points. The range is the same for all graphs of a report and, unless `--x-origin left` is given, symmetric around the image center |
 
+#### Target geometry
+
+| Option | Description |
+|---|---|
+| `--distance DIST` | Distance from the sensor plane to the center of the target, in cm or with a unit (`136`, `136cm`, `1.36m`) |
+| `--tilt DEG` | Tilt of the target around its vertical axis in degrees (0 would be parallel to the sensor): positive if the left end of the edge is closer to the camera, negative if the right end is |
+
+The two options must be given together, see
+[Actual axial CA and focus shift](#actual-axial-ca-and-focus-shift).
+
 #### Camera and raw decoding
 
 | Option | Description |
@@ -258,6 +268,45 @@ Parameters of the slanted-edge analysis; the defaults rarely need changing.
 | `--max-angle DEG` | Maximum edge angle (default: 25) |
 
 `locastra -h` shows all options.
+
+### Actual axial CA and focus shift
+
+By default, axial CA and focus shift are given as distances on the sensor,
+which depend on the tilt of the target and on the magnification. If you
+know the distance and the tilt angle of the target, pass them to get the
+actual distances along the optical axis at the target, and the same in
+percent of the target distance:
+
+```sh
+locastra --distance 136cm --tilt 10 *.NEF
+```
+
+This changes the axial CA values, the peak positions and offsets in the
+graph legends, and the focus-shift table of comparison reports. Positions
+are relative to the center of the target; positive values are farther from
+the camera. The X axes of the graphs still show positions on the sensor.
+
+With the target distance *D*, the focal length *f* and the tilt angle *θ*,
+the object distance *u* and the image distance *v* follow from the thin lens
+equation (*u* + *v* = *D*, 1/*u* + 1/*v* = 1/*f*). The position *x* on the
+sensor, measured from the image center, then corresponds to the distance
+
+*z* = *u* *x* tan *θ* / (*v* − *x* tan *θ*)
+
+behind the center of the target. Some things to note:
+
+- The distance is measured from the sensor plane (marked ⌀ on many
+  cameras), like the distance scale of lenses, not from the front of the
+  lens.
+- The focal length is the one in the metadata. Many lenses, especially
+  those with internal focusing, have a shorter focal length at close
+  distances, and the thin lens is an approximation, so expect errors of
+  several percent of the values.
+- An error of the tilt angle changes the results almost in proportion: 1°
+  at 10° tilt is 10 %.
+- All images of an invocation must have been taken with the same distance
+  and tilt, and the pixel pitch must be known.
+- The options cannot be combined with `--csv`.
 
 ### Camera configuration
 
@@ -342,6 +391,10 @@ may be shifted if the two decoders crop differently.
    larger tilt, so that the peaks do not wander outside the image area. If
    a curve's peak lies at the end of the measured part of the edge, the
    tilt was too small.
+
+   If you measure the tilt angle and the distance from the sensor plane to
+   the center of the target, LoCAstra can report the
+   [actual axial CA and focus shift](#actual-axial-ca-and-focus-shift).
 4. **Camera support.** Use a tripod or an optical bench, and take all
    images in landscape orientation.
 5. **Alignment.** Align the camera so that the edge runs through the

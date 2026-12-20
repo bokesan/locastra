@@ -377,6 +377,26 @@ func (c *comparison) compareAxes(o reportOptions) []xAxis {
 	return axes
 }
 
+// peakScales returns the scale of the peak positions of each series. Like
+// the axes, they all have the same unit.
+func (c *comparison) peakScales(o reportOptions, axes []xAxis) []peakScale {
+	scales := make([]peakScale, len(c.series))
+	for i, g := range c.series {
+		scales[i] = newPeakScale(o, g.images[0])
+		scales[i].ax = axes[i]
+	}
+	return scales
+}
+
+// yPeakOn returns the Y peak position of r on scale ps.
+func yPeakOn(r *imageResult, ps peakScale) (float64, bool) {
+	c := channelIndex(r, "Y")
+	if c < 0 {
+		return 0, false
+	}
+	return ps.peak(r, c)
+}
+
 // yPeak returns the Y peak position of r on axis ax.
 func yPeak(r *imageResult, ax xAxis) (float64, bool) {
 	c := channelIndex(r, "Y")
@@ -386,22 +406,22 @@ func yPeak(r *imageResult, ax xAxis) (float64, bool) {
 	return peakPosition(r, c, ax)
 }
 
-// channelPeak is the peak position of a channel on a graph's X axis.
+// channelPeak is the peak position of a channel on a peakScale.
 type channelPeak struct {
 	name string
 	x    float64
 }
 
-// orderedPeaks returns the peaks of the named channels of r on axis ax from
-// left to right; ok is false unless all of them have a peak, since the
+// orderedPeaks returns the peaks of the named channels of r on scale ps in
+// ascending order; ok is false unless all of them have a peak, since the
 // spread of only some would be too small.
-func orderedPeaks(r *imageResult, names []string, ax xAxis) (peaks []channelPeak, ok bool) {
+func orderedPeaks(r *imageResult, names []string, ps peakScale) (peaks []channelPeak, ok bool) {
 	for _, name := range names {
 		c := channelIndex(r, name)
 		if c < 0 {
 			return nil, false
 		}
-		x, ok := peakPosition(r, c, ax)
+		x, ok := ps.peak(r, c)
 		if !ok {
 			return nil, false
 		}
@@ -411,11 +431,11 @@ func orderedPeaks(r *imageResult, names []string, ax xAxis) (peaks []channelPeak
 	return peaks, len(peaks) > 0
 }
 
-// peakSpread returns the distance on axis ax between the leftmost and the
-// rightmost peak of the named channels of r; ok is false unless all of them
+// peakSpread returns the distance on scale ps between the lowest and the
+// highest peak of the named channels of r; ok is false unless all of them
 // have a peak.
-func peakSpread(r *imageResult, names []string, ax xAxis) (spread float64, ok bool) {
-	peaks, ok := orderedPeaks(r, names, ax)
+func peakSpread(r *imageResult, names []string, ps peakScale) (spread float64, ok bool) {
+	peaks, ok := orderedPeaks(r, names, ps)
 	if !ok {
 		return 0, false
 	}
@@ -479,7 +499,7 @@ func (c *comparison) overlayRange(axes []xAxis, aps []*aperture, u mtfUnit, o re
 }
 
 // overlayGraph plots the Y MTF50 of every series at one aperture.
-func (c *comparison) overlayGraph(a *aperture, axes []xAxis, lo, hi float64, u mtfUnit, yMax float64, align bool) (template.HTML, error) {
+func (c *comparison) overlayGraph(a *aperture, axes []xAxis, scales []peakScale, lo, hi float64, u mtfUnit, yMax float64, align bool) (template.HTML, error) {
 	p := plot.New()
 	p.Title.Text = a.label
 	p.Title.TextStyle.Font.Size = vg.Points(14)
@@ -515,8 +535,8 @@ func (c *comparison) overlayGraph(a *aperture, axes []xAxis, lo, hi float64, u m
 		if a.wideOpen {
 			label += fmt.Sprintf(" (f/%g)", r.meta.fNumber)
 		}
-		if x, ok := yPeak(r, axes[i]); ok && !align {
-			label += fmt.Sprintf(": %s %s", axes[i].format(x), axes[i].unit())
+		if x, ok := yPeakOn(r, scales[i]); ok && !align {
+			label += fmt.Sprintf(": %s %s%s", scales[i].format(x), scales[i].unit(), scales[i].percent(x, true))
 		}
 		legend.Add(label, line)
 	}
@@ -589,6 +609,7 @@ type comparisonData struct {
 	ApertureGraphs, Overlays                                    []template.HTML
 	CAGraph                                                     template.HTML
 	Unit, XUnit, XDescription                                   string
+	Target                                                      string // "" if the geometry is unknown
 	FocusShift                                                  []focusShiftRow
 }
 
@@ -609,6 +630,7 @@ func writeComparison(dir string, c *comparison, p analyzeParams, o reportOptions
 		return "", "", false, errors.New("comparing cameras needs the pixel pitch of every camera")
 	}
 	axes := c.compareAxes(o)
+	scales := c.peakScales(o, axes)
 	aps := c.apertures()
 	wide := c.wideOpen()
 	chans := c.commonChannels()
@@ -618,10 +640,13 @@ func writeComparison(dir string, c *comparison, p analyzeParams, o reportOptions
 		ByCamera: c.by == "camera",
 		Aligned:  o.align,
 		Unit:     u.name(),
-		XUnit:    axes[0].unit(),
+		XUnit:    scales[0].unit(),
 		Params: fmt.Sprintf("%dx oversampling, %g px segments every %g px, ROI ±%d px",
 			p.oversample, p.segmentLength, p.segmentStep, p.roiHalfHeight),
-		XDescription: axes[0].description(),
+		XDescription: scales[0].description(),
+	}
+	if scales[0].depth() {
+		d.Target = scales[0].target.describe()
 	}
 	if c.by == "camera" {
 		d.CommonLabel, d.Common, d.Compared = "Lens", lensWithFocal(c.lens, c.focalMM), "cameras"
@@ -705,11 +730,14 @@ func writeComparison(dir string, c *comparison, p analyzeParams, o reportOptions
 	// Axial CA by aperture: the spread of the color channels' peaks.
 	if colors := order[1:]; len(colors) > 1 {
 		value := func(r *imageResult, series int) (float64, bool) {
-			return peakSpread(r, colors, axes[series])
+			return peakSpread(r, colors, scales[series])
 		}
-		// From 0 to the largest value, at least 0.2 mm or 40 px.
+		// From 0 to the largest value, at least 0.2 mm or 40 px on the
+		// sensor, or 0.1% of the target distance.
 		caMax := 0.2
-		if axes[0].mmPerPx == 0 {
+		if scales[0].depth() {
+			caMax = scales[0].target.distance / 1000
+		} else if axes[0].mmPerPx == 0 {
 			caMax = 40
 		}
 		for i, g := range c.series {
@@ -724,7 +752,7 @@ func writeComparison(dir string, c *comparison, p analyzeParams, o reportOptions
 		d.CAGraph, err = c.byApertureGraph("Axial CA by aperture", value,
 			func(pl *plot.Plot) {
 				pl.Y.Min, pl.Y.Max = 0, caMax
-				pl.Y.Label.Text = "Color peak spread (" + axes[0].unit() + ")"
+				pl.Y.Label.Text = "Color peak spread (" + scales[0].unit() + ")"
 				pl.Y.Tick.Marker = stepTicker{step: step, minor: 2}
 			})
 		if err != nil {
@@ -750,7 +778,7 @@ func writeComparison(dir string, c *comparison, p analyzeParams, o reportOptions
 	}
 	lo, hi := c.overlayRange(axes, overlays, u, o)
 	for _, a := range overlays {
-		svg, err := c.overlayGraph(a, axes, lo, hi, u, yMax, o.align)
+		svg, err := c.overlayGraph(a, axes, scales, lo, hi, u, yMax, o.align)
 		if err != nil {
 			return "", "", false, err
 		}
@@ -760,7 +788,7 @@ func writeComparison(dir string, c *comparison, p analyzeParams, o reportOptions
 
 	// Focus shift: Y peak positions at the widest and smallest aperture.
 	for i, g := range c.series {
-		ax := axes[i]
+		ps := scales[i]
 		first, last := g.images[0], g.images[len(g.images)-1]
 		row := focusShiftRow{
 			Series:   c.seriesName(g),
@@ -768,25 +796,25 @@ func writeComparison(dir string, c *comparison, p analyzeParams, o reportOptions
 			Smallest: fmt.Sprintf("f/%g", last.meta.fNumber),
 		}
 		row.WidestPeak, row.SmallestPeak, row.Shift, row.Range = "–", "–", "–", "–"
-		x0, ok0 := yPeak(first, ax)
-		x1, ok1 := yPeak(last, ax)
+		x0, ok0 := yPeakOn(first, ps)
+		x1, ok1 := yPeakOn(last, ps)
 		if ok0 {
-			row.WidestPeak = ax.format(x0)
+			row.WidestPeak = ps.format(x0)
 		}
 		if ok1 {
-			row.SmallestPeak = ax.format(x1)
+			row.SmallestPeak = ps.format(x1)
 		}
 		if ok0 && ok1 && len(g.images) > 1 {
-			row.Shift = ax.formatDelta(x1 - x0)
+			row.Shift = ps.formatDelta(x1-x0) + ps.percent(x1-x0, true)
 		}
 		pLo, pHi, n := math.Inf(1), math.Inf(-1), 0
 		for _, r := range g.images {
-			if x, ok := yPeak(r, ax); ok {
+			if x, ok := yPeakOn(r, ps); ok {
 				pLo, pHi, n = math.Min(pLo, x), math.Max(pHi, x), n+1
 			}
 		}
 		if n > 1 {
-			row.Range = noNegativeZero(fmt.Sprintf("%.*f", map[bool]int{true: 2, false: 0}[ax.mmPerPx > 0], pHi-pLo))
+			row.Range = ps.formatSpread(pHi-pLo) + ps.percent(pHi-pLo, false)
 		}
 		d.FocusShift = append(d.FocusShift, row)
 	}
@@ -839,6 +867,7 @@ var comparisonTemplate = template.Must(template.New("comparison").Parse(`<!DOCTY
 <h1>{{.Title}}</h1>
 <dl class="info">
   <dt>{{.CommonLabel}}</dt><dd>{{.Common}}</dd>
+  {{if .Target}}<dt>Target</dt><dd>{{.Target}}</dd>{{end}}
   <dt>Analysis</dt><dd>{{.Params}}</dd>
   <dt>Graphs</dt><dd>{{.GraphSettings}}</dd>
 </dl>
@@ -857,7 +886,7 @@ image center, i.e. along the image radius, so all values are sagittal
 (radial detail). The tangential MTF is not measured. Y is the
 white-balanced combination of all photosites; R, G and B use only the
 photosites of that color.</p>
-{{template "fieldCurvature" .Aligned}}{{if .ByCamera}}<p class="note">The cameras are compared in line pairs per
+{{template "fieldCurvature" .Aligned}}{{if .Target}}{{template "targetGeometry"}}{{end}}{{if .ByCamera}}<p class="note">The cameras are compared in line pairs per
 millimeter on the sensor, which compare the image detail independently of
 the pixel pitch. The values in cycles/pixel (second table) show how much
 of each sensor's resolution (at most 0.5 cycles/pixel, the Nyquist
@@ -884,8 +913,9 @@ in bold.</p>
 </figure>
 {{end}}
 {{if .CAGraph}}<h2>Axial CA by aperture</h2>
-<p>The distance between the leftmost and the rightmost color channel peak
-along the tilted edge, in {{.XUnit}}: a measure of the axial
+<p>The distance {{if .Target}}along the optical axis between the nearest and the farthest
+color channel focus{{else}}between the leftmost and the rightmost color channel peak
+along the tilted edge{{end}}, in {{.XUnit}}: a measure of the axial
 (longitudinal) chromatic aberration; the smaller, the better. Field
 curvature affects it, too (see the note above).</p>
 <figure>
@@ -898,7 +928,8 @@ aperture{{if not .ByCamera}}, and at each lens's widest aperture{{end}}.
 {{if .Aligned}}The curves are shifted so that their peaks are at 0: they
 compare the height and width of the sharp zone, independently of where
 each lens was focused.{{else}}The legends give the position of each
-curve's peak, in {{.XDescription}}. Where the curves peak depends on where
+curve's peak, in {{.XDescription}}{{if .Target}}, and
+in percent of the target distance{{end}}. Where the curves peak depends on where
 the lens was focused on the tilted target, so peak positions of different
 series can only be compared if they were taken with the same setup and
 focus.{{end}} Field curvature changes the position and shape of the peaks
@@ -910,7 +941,8 @@ focus.{{end}} Field curvature changes the position and shape of the peaks
 <h2>Focus shift</h2>
 <p>Position of the Y peak at the widest and the smallest aperture, in
 {{.XDescription}}; Shift is the difference between the two, Range the
-spread of the peak positions of all apertures. With a tilted target, a
+spread of the peak positions of all apertures{{if .Target}}, both also in percent of
+the target distance{{end}}. With a tilted target, a
 focus shift when stopping down moves the peak along the edge. So does a
 change of the field curvature when stopping down (see the note above).</p>
 <table>
